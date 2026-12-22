@@ -2,6 +2,7 @@
 # https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
 #
 # Binaries for programs and plugins
+/terradb
 *.exe
 *.exe~
 *.dll
@@ -28,6 +29,13 @@ go.work.sum
 
 # env file
 .env
+.env.*
+!.env.example
+
+# Local database files and recovery logs
+*.db
+*.db-*
+*.wal
 
 # Editor/IDE
 # .idea/
