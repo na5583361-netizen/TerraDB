@@ -2,40 +2,61 @@
 
 [日本語](README.ja.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
 
-TerraDB is a learning project that builds a database engine from scratch in Go. It follows a record from an in-memory key-value store to on-disk storage, indexed queries and crash recovery. Each phase pairs working code with tests and Japanese notes on how it works.
+TerraDB is a database engine built from scratch in Go as a learning project. **Phase 1 (v0.1.0)** implements an in-memory string key-value store and a command-line interface using only the Go standard library.
 
-**Phase 0 — CLI and development setup.** The CLI prints a startup message and exits. It does not yet store data or accept queries. The only dependency is the Go standard library.
+Each session starts empty. **All data is lost when the process exits.** Persistence and SQL are planned for later phases.
 
-## Run it
+## Try it
 
-With Go 1.26.0 or later, run this command from the repository root on Linux or Windows.
+From the repository root on Linux or Windows, use Go 1.26.0 or later.
 
 ```sh
 go run ./cmd/terradb
 ```
 
+After `TerraDB v0.1.0` appears, paste these commands. Updating the same sensor twice leaves one key.
+
 ```text
-TerraDB dev
+SET sensor:1 23.5 C
+SET sensor:1 24.0 C
+GET sensor:1
+COUNT
+EXIT
 ```
 
-## What to review
+Expected replies
 
-- [CLI](cmd/terradb/main.go) — `main` handles process exit and diagnostics. The small `run` function accepts an `io.Writer` so the same code can write to a terminal or a test buffer.
-- [Tests](cmd/terradb/main_test.go) — One test checks the exact output, including the newline. A second test forces a write failure and checks that the caller receives the error.
-- [CI](.github/workflows/ci.yml) — GitHub Actions is configured to check formatting, run static analysis and tests, build the project and start the CLI on Linux and Windows.
+```text
+OK
+OK
+24.0 C
+1
+```
 
-## Development path
+## Commands
 
-| Planned phases | Engineering question |
+| Command | Response |
 | --- | --- |
-| 1–4 · Storage | How do updates survive a restart, and how can a B+ tree speed up lookups? |
-| 5–7 · Queries | How does SQL become operations on typed rows? |
-| 8–9 · Transactions | Which changes should survive a crash, and how can a write-ahead log recover them? |
-| 10–12 · Tools and evaluation | How can clients access the engine, and how can we measure its performance? |
+| `SET key value` | `OK` after inserting or replacing the value |
+| `GET key` | The value, or `NOT FOUND` |
+| `DELETE key` | `OK` if deleted, otherwise `NOT FOUND` |
+| `EXISTS key` | `true` or `false` |
+| `KEYS` | One key per line in Go string order, or `(empty)` |
+| `COUNT` | Number of distinct keys |
+| `HELP` | Command reference |
+| `EXIT` | Ends the session, as does end of input (EOF) |
 
-The plan is to implement storage, indexing and SQL processing directly in Go. A potential future use is metadata management for TerraDrive, a separate cloud storage project.
+Enter one command per line. Command names are case-insensitive. Keys are case-sensitive and cannot contain whitespace. Keys and values support Japanese text. In `SET`, the first non-whitespace character after the key starts the value. Internal and trailing spaces are preserved. Quotes are literal. Missing values and invalid commands produce an `ERR` reply and leave the session open.
 
-See the [Phase 0 walkthrough](docs/learning/phase-00.md) and [contribution guide](CONTRIBUTING.md) for local checks and design notes in Japanese.
+## How it works
+
+- [Store](internal/kv/store.go) keeps a private `map[string]string`. It distinguishes missing keys from empty strings and sorts keys only when listing them.
+- [CLI](cmd/terradb/main.go) reads lines and writes replies. The [command handler](cmd/terradb/command.go) validates arguments before changing the store.
+- [Store tests](internal/kv/store_test.go) and [CLI tests](cmd/terradb/main_test.go) run with `go test ./...`. [GitHub Actions](.github/workflows/ci.yml) also checks formatting, static analysis, builds and a CLI session on Linux and Windows.
+
+The [roadmap](docs/roadmap.md) covers binary storage, B+ trees, SQL, transactions and crash recovery. A potential future use is metadata management for TerraDrive, a separate cloud storage project.
+
+The [Phase 1 walkthrough](docs/learning/phase-01.md) and [contribution guide](CONTRIBUTING.md) are available in Japanese.
 
 ## License
 

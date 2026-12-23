@@ -30,5 +30,9 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: go build ./...
-      - name: Start CLI
-        run: go run ./cmd/terradb
+      - name: Verify a CLI session
+        shell: bash
+        run: |
+          result=$(printf '%s\n' 'SET message Hello TerraDB' 'GET message' 'EXIT' | go run ./cmd/terradb)
+          printf '%s\n' "$result"
+          [[ "$result" == *$'\nOK\nHello TerraDB' ]]
