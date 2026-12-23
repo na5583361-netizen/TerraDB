@@ -9,7 +9,7 @@ go version
 go run ./cmd/terradb
 ```
 
-`TerraDB dev` が 1 行表示され、コマンドが終了すれば起動確認は完了です。処理の流れは [Phase 0 の学習資料](docs/learning/phase-00.md)で追えます。
+`TerraDB v0.1.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`EXIT` を順に入力します。`OK` と `Hello TerraDB` が返り、終了することを確認します。データは終了時に失われます。処理の流れは [Phase 1 の学習資料](docs/learning/phase-01.md)で追えます。
 
 ## 変更を準備する
 
