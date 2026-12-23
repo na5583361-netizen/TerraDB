@@ -9,12 +9,12 @@ import (
 	"testing/iotest"
 )
 
-const banner = "TerraDB v0.1.0\n"
+const banner = "TerraDB v0.2.0\n"
 
 func session(t *testing.T, input string) string {
 	t.Helper()
 	var out bytes.Buffer
-	if err := run(strings.NewReader(input), &out); err != nil {
+	if err := start(":memory:", strings.NewReader(input), &out); err != nil {
 		t.Fatal(err)
 	}
 	reply, ok := strings.CutPrefix(out.String(), banner)
@@ -123,8 +123,8 @@ func TestHelp(t *testing.T) {
 func TestRunReadError(t *testing.T) {
 	in := io.MultiReader(strings.NewReader("COUNT\nSET k partial"), iotest.ErrReader(io.ErrUnexpectedEOF))
 	var out bytes.Buffer
-	if err := run(in, &out); !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("run() error = %v, want %v", err, io.ErrUnexpectedEOF)
+	if err := start(":memory:", in, &out); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("start() error = %v, want %v", err, io.ErrUnexpectedEOF)
 	}
 	if got := out.String(); got != banner+"0\n" {
 		t.Fatalf("incomplete input produced a reply: %q", got)
@@ -144,7 +144,7 @@ func (w *failingWriter) Write(p []byte) (int, error) {
 func TestRunWriteError(t *testing.T) {
 	// Fail either the banner or the first command reply.
 	for _, n := range []int{0, 1} {
-		err := run(strings.NewReader("COUNT\n"), &failingWriter{writesLeft: n})
+		err := start(":memory:", strings.NewReader("COUNT\n"), &failingWriter{writesLeft: n})
 		if !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatalf("after %d writes: got %v, want %v", n, err, io.ErrClosedPipe)
 		}

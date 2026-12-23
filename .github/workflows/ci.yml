@@ -30,9 +30,14 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: go build ./...
-      - name: Verify a CLI session
+      - name: Verify CLI persistence across three processes
         shell: bash
         run: |
-          result=$(printf '%s\n' 'SET message Hello TerraDB' 'GET message' 'EXIT' | go run ./cmd/terradb)
-          printf '%s\n' "$result"
-          [[ "$result" == *$'\nOK\nHello TerraDB' ]]
+          dir=$(mktemp -d)
+          db="$dir/terradb.db"
+          first=$(printf '%s\n' 'SET message old' 'SET message Hello TerraDB' 'EXIT' | go run ./cmd/terradb -db "$db")
+          [[ "$first" == *$'\nOK\nOK' ]]
+          second=$(printf '%s\n' 'GET message' 'DELETE message' | go run ./cmd/terradb -db "$db")
+          [[ "$second" == *$'\nHello TerraDB\nOK' ]]
+          third=$(printf '%s\n' 'GET message' 'COUNT' | go run ./cmd/terradb -db "$db")
+          [[ "$third" == *$'\nNOT FOUND\n0' ]]

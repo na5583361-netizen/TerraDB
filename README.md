@@ -2,36 +2,37 @@
 
 [日本語](README.ja.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
 
-TerraDB is a database engine built from scratch in Go as a learning project. **Phase 1 (v0.1.0)** implements an in-memory string key-value store and a command-line interface using only the Go standard library.
-
-Each session starts empty. **All data is lost when the process exits.** Persistence and SQL are planned for later phases.
+TerraDB is a database engine built from scratch in Go as a learning project. **Phase 2 (v0.2.0)** adds a persistent string key-value store using only the Go standard library. Updates are appended to a binary file. Reads use an in-memory map rebuilt at startup.
 
 ## Try it
 
-From the repository root on Linux or Windows, use Go 1.26.0 or later.
+With Go 1.26.0 or later on Linux or Windows, run the following from the repository root. Use a fresh file for this example.
 
 ```sh
-go run ./cmd/terradb
+go run ./cmd/terradb -db sensors.db
 ```
 
-After `TerraDB v0.1.0` appears, paste these commands. Updating the same sensor twice leaves one key.
+After `TerraDB v0.2.0` appears, enter these commands. Both writes return `OK`.
 
 ```text
 SET sensor:1 23.5 C
 SET sensor:1 24.0 C
+EXIT
+```
+
+Run the same command again, then enter the next three lines. The replies are `24.0 C` and `1`. Updating a key replaces its value without adding another key.
+
+```text
 GET sensor:1
 COUNT
 EXIT
 ```
 
-Expected replies
-
-```text
-OK
-OK
-24.0 C
-1
-```
+| Startup option | Storage |
+| --- | --- |
+| No flags | `terradb.db` in the current working directory |
+| `-db PATH` | A local file in an existing directory, created if missing |
+| `-db :memory:` | Phase 1 behavior. All data disappears on exit |
 
 ## Commands
 
@@ -48,15 +49,20 @@ OK
 
 Enter one command per line. Command names are case-insensitive. Keys are case-sensitive and cannot contain whitespace. Keys and values support Japanese text. In `SET`, the first non-whitespace character after the key starts the value. Internal and trailing spaces are preserved. Quotes are literal. Missing values and invalid commands produce an `ERR` reply and leave the session open.
 
-## How it works
+## What survives a restart
 
-- [Store](internal/kv/store.go) keeps a private `map[string]string`. It distinguishes missing keys from empty strings and sorts keys only when listing them.
-- [CLI](cmd/terradb/main.go) reads lines and writes replies. The [command handler](cmd/terradb/command.go) validates arguments before changing the store.
-- [Store tests](internal/kv/store_test.go) and [CLI tests](cmd/terradb/main_test.go) run with `go test ./...`. [GitHub Actions](.github/workflows/ci.yml) also checks formatting, static analysis, builds and a CLI session on Linux and Windows.
+- The [storage layer](internal/storage/db.go) appends a record and waits for `File.Sync` before updating the [in-memory index](internal/kv/store.go) and returning `OK`. Deletes append a marker. Old bytes remain on disk.
+- Each file has one writer. On startup, TerraDB validates the [file format](docs/storage-format.md), checks every record's CRC32 and replays changes in order. An existing empty, damaged or incompatible file stops startup and is left unchanged.
+- Persistent keys are limited to 64 KiB and values to 16 MiB. The [CLI](cmd/terradb/main.go) accepts up to 17 MiB per line including line endings.
+- A failed write or sync stops the session. An unacknowledged update may still be present. Preserve the original file if a check fails. There is no automatic repair or guarantee against power loss.
 
-The [roadmap](docs/roadmap.md) covers binary storage, B+ trees, SQL, transactions and crash recovery. A potential future use is metadata management for TerraDrive, a separate cloud storage project.
+## Development
 
-The [Phase 1 walkthrough](docs/learning/phase-01.md) and [contribution guide](CONTRIBUTING.md) are available in Japanese.
+Run `go test ./...` for the store, codec, restart and I/O failure tests. [CI](.github/workflows/ci.yml) also verifies a three-process CLI session on Linux and Windows. The [Phase 2 walkthrough](docs/learning/phase-02.md) includes a byte-by-byte example in Japanese.
+
+The [roadmap](docs/roadmap.md) covers compaction, B+ trees, SQL, transactions and crash recovery. A potential future use is metadata management for TerraDrive, a separate cloud storage project.
+
+[Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 
