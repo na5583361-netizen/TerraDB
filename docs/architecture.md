@@ -44,42 +44,20 @@ flowchart LR
 
 既存の `DELETE key` と SQL の `DELETE FROM 表` は先頭の語が同じである。CLI で SQL を扱うときは `LEX` または `PARSE` で明示する。`cutWord` がコマンド名と直後の区切り空白を取り除き、SQL 本文を渡す。引用符の中の空白を壊さないよう、SQL 本文は空白で分割しない。ファイルモードの起動時には従来どおり DB を開く。解析だけを試す場合は `-db :memory:` で起動できる。
 
-### 受け付ける文法
-
-以下では角括弧が省略可能な部分、波括弧が 0 回以上の繰り返し、縦棒が選択肢を表す。引用符は文法を示すための記号。`name` は表名または列名、`literal` は値を表す。
-
-```text
-statement   = (create | insert | select | update | delete) [";"] EOF
-create      = "CREATE" "TABLE" name "(" column {"," column} ")"
-column      = name ("STRING" | "INT" | "BOOL")
-insert      = "INSERT" "INTO" name ["(" names ")"] "VALUES" "(" literal {"," literal} ")"
-select      = "SELECT" ("*" | names) "FROM" name [where]
-names       = name {"," name}
-update      = "UPDATE" name "SET" assignment {"," assignment} [where]
-assignment  = name "=" literal
-delete      = "DELETE" "FROM" name [where]
-where       = "WHERE" disjunction
-disjunction = conjunction {"OR" conjunction}
-conjunction = predicate {"AND" predicate}
-predicate   = "(" disjunction ")" | name operator literal
-operator    = "=" | "!=" | "<>" | "<" | "<=" | ">" | ">="
-literal     = string | integer | "TRUE" | "FALSE"
-```
-
-- **識別子**　[Phase 5 の名前の規則](#テーブル定義と行の型検証)を `schema.ValidName` で共有する。上のキーワードと `NULL` は予約語で、ASCII 英字の大小を区別しない。予約語と同じ名前は `"select"` のように二重引用符で囲める。囲んでも空白、引用符、先頭の数字などは名前に使えない。識別子と文字列の大小と Unicode 表現は保つ。
-- **値**　`'O''Brien'` は `O'Brien`、`''` は空文字列。バックスラッシュは通常の文字である。整数は直前に任意の `+` または `-` を持つ ASCII 十進数字列。先頭の 0 を許し、範囲は `int64`。`'22'`、`22`、`TRUE` はそれぞれ `string`、`int64`、`bool` になり、`Literal` に型と値を保持する。`VALIDATE` の入力形式は変更しない。
-- **対応範囲**　1 文につき 1 表、`INSERT` は 1 行。`NULL` 値、実数、算術式、列同士の比較、コメント、別名、結合、サブクエリ、集計、並べ替え、複数文は扱わない。`WHERE` は省略できる。条件なしの更新や削除を実行する際の扱いは Phase 7 で決める。
+[SQL 文法](sql-grammar.md)に、6 文種の構文規則、リテラルの表記、演算子の優先順位と上限をまとめた。識別子の検証は `schema.ValidName` を通じて [Phase 5 の名前の規則](#テーブル定義と行の型検証)を共有する。`IS NULL` と `IS NOT NULL` は条件として認識する。既存の 3 型と `VALIDATE` の規則は維持している。
 
 ### 字句解析と構文解析の分担
 
 1. `Lexer.Next` は Unicode 空白を読み飛ばし、種類・原文・開始位置を持つ `Token` を返す。`>=` などの複合演算子と、引用符内の区切り文字を 1 トークンにまとめる。位置は SQL 本文の先頭から 0 始まりのバイト数と、1 始まりの行・桁（Unicode コードポイント単位）。LF で改行し、タブも結合記号も 1 桁に数える。Go の API は複数行も読める。CLI では 1 行ごとに解析する。
-2. `Parse` は 1 トークンだけ先読みし、先頭のキーワードから文の規則を選ぶ。`accept` は一致した場合だけ進み、`require` は不一致をエラーにする。`WHERE` は再帰下降で読み、比較、`AND`、`OR` の順に強く結合する。同順位の演算子は左結合で、括弧の中では `disjunction` から読み直す。入力を戻す必要がない。
-3. `Statement` の具体型は `CreateTable`、`Insert`、`Select`、`Update`、`Delete`。列、値、代入はスライスで入力順を保つ。`Select.Columns` が `["*"]` のときは全列、`Insert.Columns` が `nil` のときは列指定なしを表す。`Where` は省略時に `nil`、指定時に `Comparison` または左右の子を持つ `Logical` となる。JSON は CLI での表示用であり、AST はファイルに保存しない。
+2. `Parse` は 1 トークンだけ先読みし、先頭のキーワードから文の規則を選ぶ。`accept` は一致した場合だけ進み、`require` は不一致をエラーにする。`WHERE` は再帰下降で読み、優先順位は高い順に比較・NULL 判定、`AND`、`OR` となる。同順位の演算子は左結合で、括弧の中では `disjunction` から読み直す。入力を戻す必要がない。
+3. `Statement` の具体型は `CreateTable`、`DropTable`、`Insert`、`Select`、`Update`、`Delete`。列、値、代入はスライスで入力順を保つ。`Select.Columns` が `["*"]` のときは全列、`Insert.Columns` が `nil` のときは列指定なしを表す。`Where` は省略時に `nil`、指定時に `Comparison`、`NullTest` または左右の子を持つ `Logical` となる。JSON は CLI での表示用であり、AST はファイルに保存しない。
 4. `Parse` は省略可能なセミコロンの後に `EOF` を確認する。余分な入力や不正な UTF-8 があれば、最初の `*sql.Error` だけを返して AST を破棄する。CLI は `ERR` を表示して次の行を待ち、出力先の障害では従来どおり終了する。
+
+`selectStatement` は表名に続いて `WHERE`、`ORDER BY`、`LIMIT` の順に各句を 1 回ずつ調べる。順番が逆の句や重複した句は未消費のまま残るため、末尾の検査で拒否できる。`Select.OrderBy` は列ごとの方向を持つ `[]OrderTerm` で、指定順を保持する。`Limit` は `*int64` とし、句の省略を `nil`、`LIMIT 0` を 0 へのポインタで表す。
 
 ### 入力の上限と実行との境界
 
-各リストの長さはスキーマの列数上限と同じ 1〜256 項目。`WHERE` の括弧の入れ子は 32 階層、比較は 256 個までとし、再帰呼び出しと括弧のない長い論理式の木の深さをそれぞれ制限する。解析時間は入力長に対して線形で、パーサーはトークン列全体を保持しない。`LEX` は字句エラー時の途中出力を避けるため表示前に列全体を保持する。記号だけの長い入力でも領域を制限できるよう、`EOF` を除き 20,000 トークンまでとする。CLI 全体の 1 行 17 MiB の上限も変わらない。
+各リストの長さはスキーマの列数上限と同じ 1〜256 項目。`WHERE` の括弧の入れ子は 32 階層、比較と NULL 判定は合計 256 個までとし、再帰呼び出しと括弧のない長い論理式の木の深さをそれぞれ制限する。解析時間は入力長に対して線形で、パーサーはトークン列全体を保持しない。`LEX` は字句エラー時の途中出力を避けるため表示前に列全体を保持する。記号だけの長い入力でも領域を制限できるよう、`EOF` を除き 20,000 トークンまでとする。CLI 全体の 1 行 17 MiB の上限に加え、Go から直接渡した SQL 本文も `Lexer.Next` で 17 MiB を超えていれば読み取り前に拒否する。
 
 構文が正しければ、未登録の表や列、重複した列名、指定列と値の個数の不一致、登録済みの型との不一致があっても AST を返す。例えば `INSERT INTO t (a, b) VALUES (1)` の 2 列と 1 値はそのまま残る。名前解決、意味の検証、条件の評価と行の読み書きは Phase 7 の範囲とする。Phase 5 の `DEFINE` と `VALIDATE` は引き続き定義と行を検証する。
 
@@ -97,7 +75,7 @@ literal     = string | integer | "TRUE" | "FALSE"
 | `INT` | 任意の符号と ASCII の十進数字。先頭の 0 を許す。範囲は −9,223,372,036,854,775,808〜9,223,372,036,854,775,807 | `int64`。OS によらず同じ範囲 |
 | `BOOL` | `true` または `false` | `bool` |
 
-`VALIDATE` は表の存在、列数、各位置の型を確認する。省略・余分な値・NULL・暗黙変換を許さず、行自体は保存しない。既存の `SET` は引用符を含む値を従来どおり文字列として扱う。SQL リテラルの表記は上記の字句規則に従う。
+`VALIDATE` は表の存在、列数、各位置の型を確認する。省略・余分な値・NULL・暗黙変換を許さず、行自体は保存しない。既存の `SET` は引用符を含む値を従来どおり文字列として扱う。SQL リテラルの表記は [SQL 文法](sql-grammar.md)に従う。
 
 ### 定義を公開する順序
 

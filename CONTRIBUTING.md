@@ -13,7 +13,7 @@ go run ./cmd/terradb -db :memory:
 
 `TerraDB v0.6.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`RANGE message message`、`EXIT` を順に入力します。`OK`、`Hello TerraDB`、`message Hello TerraDB` が返り、終了することを確認します。`-db :memory:` では終了時にデータが消え、`COMPACT` は使えません。
 
-SQL 解析は `LEX SELECT * FROM t;` と `PARSE SELECT * FROM t;` で試せます。表の登録は不要です。[Phase 6 の学習資料](docs/learning/phase-06.md)でエラーの読み方と AST を確認してください。パーサーの変更時は `go test -fuzz=FuzzParse -fuzztime=30s ./internal/sql` で追加の入力を生成できます。
+SQL 解析は `LEX SELECT * FROM t;` と `PARSE SELECT * FROM t;` で試せます。表の登録は不要です。[SQL 文法](docs/sql-grammar.md)と [Phase 6 の学習資料](docs/learning/phase-06.md)でエラーの読み方と AST を確認してください。字句解析は `go test -fuzz=FuzzLexer -fuzztime=30s ./internal/sql`、構文解析は `go test -fuzz=FuzzParse -fuzztime=30s ./internal/sql` で追加の入力を生成できます。
 
 ファイルを使う検証では、ハードリンクが使えるローカルディレクトリに未使用のパスを用意します。[Phase 3 の実験](docs/learning/phase-03.md)に従い、`COMPACT` の前後で `STATS` と全キーの値を確認し、同じパスを再度開いて削除済みキーが復活しないことを確かめます。Go テストでは `t.TempDir()` を使います。
 

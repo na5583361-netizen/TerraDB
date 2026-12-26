@@ -12,7 +12,7 @@
 | [3](learning/phase-03.md) | コンパクション・ストレージ改善 | 保存形式 v1 を維持し、キーとファイル位置を対応付ける索引を追加した。`COMPACT` で過去の値と削除記録を除去し、`STATS` で件数と整理前後のサイズを確認できる。 |
 | [4](learning/phase-04.md) | B+ 木インデックス | `RANGE start end` は両端を含む範囲を昇順で返す。分割・再配分・結合後の不変条件と、ソートした参照データとの一致を検証した。整理後と再起動後も最新の値を検索できる。 |
 | [5](learning/phase-05.md) | テーブル・スキーマ管理 | `DEFINE`、`TABLES`、`DESCRIBE` で定義を管理し、`VALIDATE` で列数や型（`STRING`、`INT`、`BOOL`）の不一致を拒否する。永続モードでは再起動・整理後も定義を参照できる。 |
-| [6](learning/phase-06.md) | SQL Lexer・Parser・AST | `LEX` でトークンと位置を確認できる。`PARSE` で `CREATE TABLE`、`INSERT`、`SELECT`、`UPDATE`、`DELETE` の AST を JSON 表示し、誤りがあれば位置と理由を報告する。SQL は実行しない。 |
+| [6](learning/phase-06.md) | SQL Lexer・Parser・AST | `LEX` でトークンと位置を確認できる。`PARSE` で `CREATE TABLE`、`DROP TABLE`、`INSERT`、`SELECT`、`UPDATE`、`DELETE` の AST を JSON 表示し、誤りがあれば位置と理由を報告する。[文法](sql-grammar.md)に沿って NULL 判定、`ORDER BY` と `LIMIT` も解析する。SQL は実行しない。 |
 
 ## 今後の計画（未実装）
 

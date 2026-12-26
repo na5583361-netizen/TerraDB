@@ -3,7 +3,7 @@
 設計の本文は [docs/architecture.md](docs/architecture.md) です。変更理由と構成図は本文で管理します。
 
 - [データの流れと役割分担](docs/architecture.md#処理の分担)
-- [SQL の解析と AST](docs/architecture.md#sql-の解析と-ast)・[トークンと木を読む実習](docs/learning/phase-06.md)
+- [SQL の解析と AST](docs/architecture.md#sql-の解析と-ast)・[文法と制限](docs/sql-grammar.md)・[トークンと木を読む実習](docs/learning/phase-06.md)
 - [テーブル定義と行の型検証](docs/architecture.md#テーブル定義と行の型検証)
 - [B+ 木の分割・削除と範囲検索の実測例](docs/learning/phase-04.md)
 - [コンパクションの手順](docs/architecture.md#コンパクションの手順)

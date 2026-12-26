@@ -19,13 +19,15 @@ PARSE SELECT 気温, FROM 測定;
 PARSE CREATE TABLE 測定 (場所 STRING, 気温 INT, 有効 BOOL);
 PARSE INSERT INTO 測定 VALUES ('東京 駅前', -2, TRUE);
 PARSE UPDATE 測定 SET 有効 = FALSE WHERE 気温 < 0;
+PARSE SELECT 場所 FROM 測定 WHERE 気温 IS NOT NULL ORDER BY 気温 DESC, 場所 LIMIT 10;
 PARSE DELETE FROM 測定 WHERE 有効 = FALSE;
+PARSE DROP TABLE 測定;
 TABLES
 COUNT
 EXIT
 ```
 
-`LEX` は入力末尾の `EOF` まで、各トークンの行・桁、種類、元の表記を表示します。`PARSE` は 1 文の AST を 1 行の JSON で返します。2 回の `SELECT` を比べると、列名の後にカンマを残した場合に、どの位置で解析が止まるか分かります。
+`LEX` は入力末尾の `EOF` まで、各トークンの行・桁、種類、元の表記を表示します。`PARSE` は 1 文の AST を 1 行の JSON で返します。最初の 2 回の `PARSE` を比べると、列名の後にカンマを残した場合に、どの位置で解析が止まるか分かります。
 
 ```text
 {"kind":"SELECT","ast":{"table":"測定","columns":["*"]}}
@@ -35,8 +37,10 @@ ERR sql at line 1, column 12: expected identifier, got FROM
 エラーの後も入力を続けられます。`LEX` と `PARSE` は登録済みの表を参照せず、データや定義も変更しません。最後の `TABLES` は `(empty)`、`COUNT` は `0` です。**SQL を試すときは先頭に `PARSE` を付けてください。** 従来の `DELETE key` は今までどおりキーを削除します。
 
 - 1 行に 1 文を入力し、末尾には任意で `;` を 1 個付けられます。キーワードは ASCII 英字の大小を区別しません。識別子には下記のスキーマの規則を使い、予約語の名前は `"from"` のように囲みます。文字列は単一引用符で囲み、内部の引用符は `''` と重ねます。整数は符号付き 64 ビット十進数、真偽値は `TRUE` と `FALSE` です。
-- `WHERE` は列と値を `=`、`!=`、`<>`、`<`、`<=`、`>`、`>=` で比較できます。括弧でグループを指定でき、`AND` は `OR` より優先します。各リストは 256 項目まで、条件は比較 256 個、括弧 32 階層までです。`LEX` は最大 20,000 トークンと `EOF` を表示します。
-- 表や列の存在確認は行いません。結合、サブクエリ、コメント、`NULL` 値、複数文は未対応です。[文法と制限](docs/architecture.md#sql-の解析と-ast)と[日本語の学習資料](docs/learning/phase-06.md)で詳しく説明しています。
+- `WHERE` は列と値を `=`、`!=`、`<>`、`<`、`<=`、`>`、`>=` で比較できます。`IS NULL`、`IS NOT NULL` も使えます。括弧でグループを指定でき、`AND` は `OR` より優先します。
+- `SELECT` では `WHERE`、`ORDER BY`、`LIMIT` の順に句を指定できます。並べ替えの方向は列ごとに `ASC`（既定）か `DESC` を指定し、件数は 0 以上の符号なし十進表記で指定します。
+- 各リストは 256 項目まで、条件は比較と NULL 判定が合計 256 個、括弧 32 階層までです。`LEX` は最大 20,000 トークンと `EOF` を表示します。
+- 表や列の存在確認は行いません。結合、サブクエリ、コメント、`VALUES (NULL)` などの NULL リテラル、複数文は未対応です。[文法と制限](docs/sql-grammar.md)と[日本語の学習資料](docs/learning/phase-06.md)で詳しく説明しています。
 
 ## テーブルを定義して行を検証する
 

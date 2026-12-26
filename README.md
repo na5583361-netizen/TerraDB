@@ -19,13 +19,15 @@ PARSE SELECT site, FROM readings;
 PARSE CREATE TABLE readings (site STRING, temp INT, active BOOL);
 PARSE INSERT INTO readings VALUES ('King''s Cross', -2, TRUE);
 PARSE UPDATE readings SET active = FALSE WHERE temp < 0;
+PARSE SELECT name FROM users WHERE age >= 18 ORDER BY name LIMIT 10;
 PARSE DELETE FROM readings WHERE active = FALSE;
+PARSE DROP TABLE readings;
 TABLES
 COUNT
 EXIT
 ```
 
-`LEX` prints the line, column, token kind and original spelling through `EOF`. `PARSE` returns a single line of JSON. The two `SELECT` inputs show how a trailing comma changes the result.
+`LEX` prints the line, column, token kind and original spelling through `EOF`. `PARSE` returns a single line of JSON. The first two `PARSE` inputs show how a trailing comma changes the result.
 
 ```text
 {"kind":"SELECT","ast":{"table":"readings","columns":["*"]}}
@@ -35,8 +37,10 @@ ERR sql at line 1, column 14: expected identifier, got FROM
 The session continues after the error. `TABLES` returns `(empty)` and `COUNT` returns `0`. `LEX` and `PARSE` work without consulting the catalog or storing data. Keep the `PARSE` prefix when trying SQL. Plain `DELETE key` still deletes a key.
 
 - Use one statement per line with one optional trailing `;`. Keywords ignore ASCII case. Names follow the schema rules below. Double quotes allow a reserved name such as `"from"`. Single quotes delimit SQL strings and `''` escapes a quote. Integers are signed decimal `int64` values. Booleans are `TRUE` and `FALSE`.
-- `WHERE` supports comparisons between a column and a literal using `=`, `!=`, `<>`, `<`, `<=`, `>` or `>=`. Parentheses group conditions. `AND` binds more tightly than `OR`. Lists have up to 256 items. Conditions allow 256 comparisons and 32 nested parentheses. `LEX` displays up to 20,000 tokens plus `EOF`.
-- [Grammar and limits](docs/architecture.md#sql-の解析と-ast) · [Japanese walkthrough](docs/learning/phase-06.md). The parser accepts unknown tables and columns. Joins, subqueries, comments, `NULL` values and multiple statements are unsupported.
+- `WHERE` supports comparisons between a column and a literal using `=`, `!=`, `<>`, `<`, `<=`, `>` or `>=`. Use `IS NULL` or `IS NOT NULL` to test a column. Parentheses group conditions. `AND` binds more tightly than `OR`.
+- `SELECT` accepts optional `WHERE`, `ORDER BY` and `LIMIT` clauses in that order. Each sort column can specify `ASC` (default) or `DESC`. The limit is a non-negative decimal count. `LIMIT 0` is distinct from omitting the clause.
+- Lists have up to 256 items. Conditions allow 256 comparisons or null tests in total and 32 nested parentheses. `LEX` displays up to 20,000 tokens plus `EOF`.
+- [Grammar and limits](docs/sql-grammar.md) · [Japanese walkthrough](docs/learning/phase-06.md). The parser accepts unknown tables and columns. Joins, subqueries, comments, standalone `NULL` literals and multiple statements are unsupported.
 
 ## Define a table and check a row
 
