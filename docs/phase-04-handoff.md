@@ -2,6 +2,8 @@
 
 TerraDB v0.4.0 の変更を、[Phase 3](phase-03-handoff.md) が反映された `4644e24` を基点に整理した。実装の最終コミットは `dd773e7`。動作原理と測定条件は[学習資料](learning/phase-04.md)、ファイルの扱いは[設計書](architecture.md)と[保存形式 v1](storage-format.md)を参照。
 
+次のチャットでテーブル・スキーマ管理を始める場合は、[Phase 5 開始用プロンプト](phase-05-prompt.md)を使える。開始時に [PR #5](https://github.com/na5583361-netizen/TerraDB/pull/5) のマージ状況を確認する。
+
 ## 変更を読む順序
 
 | 段階 | 変更箇所 | 確認する判断 |
@@ -21,9 +23,13 @@ Linux amd64、Go 1.26.12 で実行した。以下のコマンドはリポジト�
 | `go test ./...`、`go test -count=1 -cover -json ./...` | テスト関数 52 件、サブテスト 39 件が成功。失敗・スキップ 0 件 |
 | `go test -race -count=1 ./...` | 全パッケージで成功 |
 | `go run ./cmd/terradb`、`go run ./cmd/terradb -db :memory:` | 起動、更新、範囲検索と終了を確認。ファイル利用時は整理前後も照合 |
-| `GOOS=windows GOARCH=amd64 go build ./...`、`GOOS=windows GOARCH=amd64 go test -c -o "$outdir/" ./...` | Windows amd64 向け本体とテストのクロスビルド成功。`outdir` は出力用ディレクトリ。Windows 上での実行は未確認 |
+| `GOOS=windows GOARCH=amd64 go build ./...`、`GOOS=windows GOARCH=amd64 go test -c -o "$outdir/" ./...` | Windows amd64 向け本体とテストのクロスビルド成功。`outdir` は出力用ディレクトリ。ローカルでは Windows 上での実行は行っていない |
 
 ステートメントカバレッジは B+ 木 100%、CLI 89.4%、ストレージ 83.4%。`kv.Store` は型エイリアスのため計測対象の文がなく、既存のテストは引き続き実行した。Linux では CI の 3 プロセスの CLI 手順、両言語の README と学習資料の入力例も確認した。
+
+### GitHub Actions での実行
+
+Phase 4 の実装を含む `be6f66c` で、[PR の CI](https://github.com/na5583361-netizen/TerraDB/actions/runs/51907498962) と [push の CI](https://github.com/na5583361-netizen/TerraDB/actions/runs/51907453634) が成功した。Ubuntu と Windows の各ランナーで整形、静的解析、テスト、ビルドを実行し、CLI を 3 回起動してコンパクションによるファイルの縮小と整理前後・再起動後の範囲検索も確認した。
 
 ## 旧版との相互運用
 
