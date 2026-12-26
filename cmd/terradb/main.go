@@ -73,7 +73,7 @@ func readCommand(reader *bufio.Reader) (string, error) {
 }
 
 func run(db *storage.DB, in io.Reader, out io.Writer) error {
-	if _, err := fmt.Fprintln(out, "TerraDB v0.3.0"); err != nil {
+	if _, err := fmt.Fprintln(out, "TerraDB v0.4.0"); err != nil {
 		return err
 	}
 
@@ -83,25 +83,20 @@ func run(db *storage.DB, in io.Reader, out io.Writer) error {
 		if err == io.EOF {
 			return nil
 		}
-		if err == nil && strings.TrimSpace(line) == "" {
-			continue
-		}
-
-		var reply string
-		if err == nil {
-			var exit bool
-			reply, exit, err = execute(db, line)
-			if exit {
-				return nil
-			}
-		}
-		if err != nil {
-			if !errors.Is(err, errLineTooLong) {
+		if errors.Is(err, errLineTooLong) {
+			if _, err := fmt.Fprintln(out, "ERR", err); err != nil {
 				return err
 			}
-			reply = "ERR " + err.Error()
+			continue
 		}
-		if _, err := fmt.Fprintln(out, reply); err != nil {
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		exit, err := execute(db, line, out)
+		if exit || err != nil {
 			return err
 		}
 	}

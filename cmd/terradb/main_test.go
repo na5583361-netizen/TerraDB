@@ -9,7 +9,7 @@ import (
 	"testing/iotest"
 )
 
-const banner = "TerraDB v0.3.0\n"
+const banner = "TerraDB v0.4.0\n"
 
 func session(t *testing.T, input string) string {
 	t.Helper()
@@ -103,6 +103,7 @@ func TestInvalidCommands(t *testing.T) {
 	for _, line := range []string{
 		"unknown", "SET", "SET k", "SET k   ", "GET", "GET k x",
 		"DELETE", "DELETE k x", "EXISTS", "EXISTS k x", "KEYS k",
+		"RANGE", "RANGE k", "RANGE k   ", "RANGE a b c",
 		"COUNT k", "STATS k", "COMPACT k", "HELP k", "EXIT k",
 	} {
 		t.Run(line, func(t *testing.T) {
@@ -118,7 +119,7 @@ func TestInvalidCommands(t *testing.T) {
 
 func TestHelp(t *testing.T) {
 	got := session(t, "help\n")
-	for _, usage := range []string{"SET key value", "GET key", "DELETE key", "EXISTS key", "KEYS", "COUNT", "STATS", "COMPACT", "HELP", "EXIT"} {
+	for _, usage := range []string{"SET key value", "GET key", "DELETE key", "EXISTS key", "KEYS", "RANGE start end", "COUNT", "STATS", "COMPACT", "HELP", "EXIT"} {
 		if !strings.Contains(got, usage) {
 			t.Errorf("missing %q in help output", usage)
 		}
