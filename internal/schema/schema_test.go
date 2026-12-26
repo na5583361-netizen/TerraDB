@@ -36,6 +36,9 @@ func TestCatalogOwnsDefinitions(t *testing.T) {
 	if err := next.Register(Table{"new", columns}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := c.Lookup("1invalid"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid table name: %v", err)
+	}
 	if _, err := c.Lookup("new"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("staged table in original catalog: %v", err)
 	}

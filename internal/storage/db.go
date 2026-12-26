@@ -12,14 +12,16 @@ import (
 
 	"github.com/na5583361-netizen/TerraDB/internal/bptree"
 	"github.com/na5583361-netizen/TerraDB/internal/kv"
+	"github.com/na5583361-netizen/TerraDB/internal/schema"
 )
 
 // DB is for sequential use. Its zero value is an in-memory database.
 type DB struct {
-	memory kv.Store // only used in memory mode
-	path   string
-	lock   *os.File // stable across replacement of the data file
-	file   logFile
+	memory  kv.Store // only used in memory mode
+	catalog schema.Catalog
+	path    string
+	lock    *os.File // stable across replacement of the data file
+	file    logFile
 
 	offsets bptree.Tree[int64]
 	size    int64 // next append offset
@@ -59,6 +61,11 @@ func Open(path string) (*DB, error) {
 	db := &DB{path: path, lock: lock}
 	if err := lockFile(lock); err != nil {
 		return nil, errors.Join(fmt.Errorf("exclusive lock: %w", err), lock.Close())
+	}
+	// Check the catalog under the path lock, before recovering or creating a log.
+	db.catalog, err = loadCatalog(path + schemaSuffix)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("open schema for %q: %w", path, err), db.Close())
 	}
 	if err := db.recoverAndOpen(); err != nil {
 		return nil, errors.Join(fmt.Errorf("open %q: %w", path, err), db.Close())

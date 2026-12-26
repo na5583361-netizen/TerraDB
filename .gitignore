@@ -45,3 +45,7 @@ go.work.sum
 *-terradb.lock
 *-compact.bak
 *-compact-*.tmp
+
+# Schema snapshot and temporary files
+*-schema
+*-schema-*.tmp

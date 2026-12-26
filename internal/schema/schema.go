@@ -125,6 +125,9 @@ func (c Catalog) Names() []string {
 func (c Catalog) lookup(name string) (Table, error) {
 	t, ok := c.tables[name]
 	if !ok {
+		if !validName(name) {
+			return Table{}, fmt.Errorf("%w: invalid table name", ErrInvalid)
+		}
 		return Table{}, fmt.Errorf("%w: table %q not found", ErrInvalid, name)
 	}
 	return t, nil
@@ -144,7 +147,7 @@ func (c Catalog) ValidateRow(name string, values []any) error {
 		return err
 	}
 	if len(values) != len(t.Columns) {
-		return fmt.Errorf("%w: table %q expects %d values, got %d", ErrInvalid, name, len(t.Columns), len(values))
+		return fmt.Errorf("%w: wrong value count for table %q: expected %d, got %d", ErrInvalid, name, len(t.Columns), len(values))
 	}
 	for i, col := range t.Columns {
 		var ok bool
