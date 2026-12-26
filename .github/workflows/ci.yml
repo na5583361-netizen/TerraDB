@@ -55,3 +55,11 @@ jobs:
           [[ "$second" == *$'\nERR schema: column "temp" expects INT\nOK\nreadings' ]]
           third=$(printf '%s\n' 'DESCRIBE readings' 'VALIDATE readings "city hall" 20 true' 'GET readings' | go run ./cmd/terradb -db "$db")
           [[ "$third" == *$'\nsite:STRING\ntemp:INT\nactive:BOOL\nOK\nold' ]]
+      - name: Verify SQL inspection and recovery from syntax errors
+        shell: bash
+        run: |
+          output=$(printf '%s\n' 'LEX Select' 'PARSE SELECT * FROM t;' 'PARSE DELETE FROM t; DELETE FROM u' 'PARSE CREATE TABLE t (x INT)' 'TABLES' 'COUNT' | go run ./cmd/terradb -db :memory:)
+          [[ "$output" == *$'\n1:1 SELECT "Select"\n1:7 EOF ""\n'* ]]
+          [[ "$output" == *$'\n{"kind":"SELECT","ast":{"table":"t","columns":["*"]}}\n'* ]]
+          [[ "$output" == *$'\nERR sql at line 1, column 16: expected end of statement, got DELETE\n'* ]]
+          [[ "$output" == *$'\n{"kind":"CREATE TABLE","ast":{"table":"t","columns":[{"name":"x","type":"INT"}]}}\n(empty)\n0' ]]

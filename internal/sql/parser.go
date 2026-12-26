@@ -1,0 +1,187 @@
+package sql
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/na5583361-netizen/TerraDB/internal/schema"
+)
+
+// Parse accepts exactly one statement, optionally terminated by a semicolon.
+// A malformed suffix invalidates the whole statement.
+func Parse(input string) (Statement, error) {
+	p := parser{lexer: NewLexer(input)}
+	p.next()
+	stmt := p.statement()
+	p.accept(";")
+	if p.err == nil && p.tok.Kind != EOF {
+		p.expected("end of statement")
+	}
+	if p.err != nil {
+		return nil, p.err
+	}
+	return stmt, nil
+}
+
+// Keep one lookahead token. The first error stops token consumption and
+// makes further matches fail, so callers never skip past an error.
+type parser struct {
+	lexer       *Lexer
+	tok         Token
+	err         error
+	comparisons int
+}
+
+func (p *parser) next() {
+	if p.err == nil {
+		p.tok, p.err = p.lexer.Next()
+	}
+}
+
+func (p *parser) accept(kind string) bool {
+	if p.err != nil || p.tok.Kind != kind {
+		return false
+	}
+	p.next()
+	return true
+}
+
+func (p *parser) fail(message string) {
+	if p.err == nil {
+		p.err = &Error{p.tok.Pos, message}
+	}
+}
+
+func (p *parser) expected(what string) {
+	p.fail(fmt.Sprintf("expected %s, got %s", what, p.tok.Kind))
+}
+
+func (p *parser) require(kind string) {
+	if !p.accept(kind) {
+		p.expected(kind)
+	}
+}
+
+func (p *parser) statement() Statement {
+	switch {
+	case p.accept("CREATE"):
+		p.require("TABLE")
+		stmt := CreateTable{Table: p.name()}
+		p.require("(")
+		stmt.Columns = list(p, p.columnDef)
+		p.require(")")
+		return stmt
+	case p.accept("INSERT"):
+		p.require("INTO")
+		stmt := Insert{Table: p.name()}
+		if p.accept("(") {
+			stmt.Columns = list(p, p.name)
+			p.require(")")
+		}
+		p.require("VALUES")
+		p.require("(")
+		stmt.Values = list(p, p.literal)
+		p.require(")")
+		return stmt
+	case p.accept("SELECT"):
+		var stmt Select
+		if p.accept("*") {
+			stmt.Columns = []string{"*"}
+		} else {
+			stmt.Columns = list(p, p.name)
+		}
+		p.require("FROM")
+		stmt.Table = p.name()
+		stmt.Where = p.where()
+		return stmt
+	case p.accept("UPDATE"):
+		stmt := Update{Table: p.name()}
+		p.require("SET")
+		stmt.Assignments = list(p, p.assignment)
+		stmt.Where = p.where()
+		return stmt
+	case p.accept("DELETE"):
+		p.require("FROM")
+		return Delete{Table: p.name(), Where: p.where()}
+	default:
+		p.expected("CREATE, INSERT, SELECT, UPDATE or DELETE")
+		return nil
+	}
+}
+
+// All comma-separated lists are nonempty and follow the schema's row limit.
+func list[T any](p *parser, item func() T) []T {
+	var items []T
+	for p.err == nil {
+		if len(items) == schema.MaxColumns {
+			p.fail(fmt.Sprintf("expected at most %d items", schema.MaxColumns))
+			break
+		}
+		items = append(items, item())
+		if !p.accept(",") {
+			break
+		}
+	}
+	return items
+}
+
+func (p *parser) name() string {
+	if p.tok.Kind != Identifier {
+		p.expected("identifier")
+		return ""
+	}
+	name := p.tok.Text
+	if name[0] == '"' {
+		// Quoting permits keywords. Embedded quotes, even doubled, are
+		// outside the schema's identifier alphabet.
+		name = name[1 : len(name)-1]
+	}
+	if !schema.ValidName(name) {
+		p.fail(fmt.Sprintf("invalid identifier (use a schema name of at most %d bytes)", schema.MaxNameBytes))
+		return ""
+	}
+	p.next()
+	return name
+}
+
+func (p *parser) columnDef() ColumnDef {
+	name := p.name()
+	kind := schema.Type(p.tok.Kind)
+	switch kind {
+	case schema.String, schema.Int, schema.Bool:
+		p.next()
+	default:
+		p.expected("STRING, INT or BOOL")
+	}
+	return ColumnDef{Name: name, Type: kind}
+}
+
+func (p *parser) assignment() Assignment {
+	name := p.name()
+	p.require("=")
+	return Assignment{Column: name, Value: p.literal()}
+}
+
+func (p *parser) literal() Literal {
+	t := p.tok
+	var value Literal
+	switch t.Kind {
+	case String:
+		value = Literal{schema.String, strings.ReplaceAll(t.Text[1:len(t.Text)-1], "''", "'")}
+	case Integer:
+		n, err := strconv.ParseInt(t.Text, 10, 64)
+		if err != nil {
+			p.fail("integer outside int64 range")
+			return Literal{}
+		}
+		value = Literal{schema.Int, n}
+	case "TRUE", "FALSE":
+		value = Literal{schema.Bool, t.Kind == "TRUE"}
+	default:
+		p.expected("string, integer, TRUE or FALSE")
+		return Literal{}
+	}
+	p.next()
+	return value
+}

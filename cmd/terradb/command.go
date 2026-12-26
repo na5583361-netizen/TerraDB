@@ -28,6 +28,9 @@ DESCRIBE table  List columns in declaration order
 VALIDATE table value [value ...]
                 Check a row without storing it
                 Use "quoted strings" with Go escapes, decimal int64, true or false
+LEX sql         List SQL tokens with line and column numbers
+PARSE sql       Show one SQL statement as a JSON syntax tree without executing it
+                CREATE TABLE, INSERT, SELECT, UPDATE or DELETE
 HELP            Show this help
 EXIT            End the session`
 
@@ -58,7 +61,8 @@ func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) 
 	}
 	command, args := cutWord(line)
 	key, value := cutWord(args)
-	switch strings.ToUpper(command) {
+	command = strings.ToUpper(command)
+	switch command {
 	case "SET":
 		if value == "" {
 			return reply("ERR usage: SET key value")
@@ -192,6 +196,8 @@ func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) 
 			return reply("ERR " + err.Error())
 		}
 		return schemaReply("OK", db.ValidateRow(key, values))
+	case "LEX", "PARSE":
+		return false, inspectSQL(command, args, out)
 	case "HELP":
 		if args != "" {
 			return reply("ERR usage: HELP")

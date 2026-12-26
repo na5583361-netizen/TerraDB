@@ -2,15 +2,45 @@
 
 [English](README.md) · [設計書](docs/architecture.md) · [ロードマップ](docs/roadmap.md) · [変更履歴](CHANGELOG.md)
 
-TerraDB は、Go 標準ライブラリだけで文字列の Key-Value DB を一から作り、内部構造を学ぶプロジェクトです。**Phase 5（v0.5.0）** ではテーブル定義と行の型検証を追加しました。Phase 4 の [B+ 木](internal/bptree/tree.go)、範囲検索、Key-Value の保存形式 v1 はそのまま使えます。
+TerraDB は、Go 標準ライブラリだけで文字列の Key-Value DB を一から作り、内部構造を学ぶプロジェクトです。**Phase 6（v0.6.0）** では SQL を字句解析・構文解析して抽象構文木（AST）を表示できます。SQL の実行は Phase 7 の予定です。既存のコマンド、B+ 木、テーブル定義、保存形式を維持しています。
 
-## テーブルを定義して行を検証する
+## SQL を実行せずに構造を調べる
 
 Linux または Windows で Go 1.26.0 以上を用意し、リポジトリのルートからメモリ専用モードを起動します。
 
 ```sh
 go run ./cmd/terradb -db :memory:
 ```
+
+```text
+LEX SeLeCt * FROM 測定;
+PARSE SELECT * FROM 測定;
+PARSE SELECT 気温, FROM 測定;
+PARSE CREATE TABLE 測定 (場所 STRING, 気温 INT, 有効 BOOL);
+PARSE INSERT INTO 測定 VALUES ('東京 駅前', -2, TRUE);
+PARSE UPDATE 測定 SET 有効 = FALSE WHERE 気温 < 0;
+PARSE DELETE FROM 測定 WHERE 有効 = FALSE;
+TABLES
+COUNT
+EXIT
+```
+
+`LEX` は入力末尾の `EOF` まで、各トークンの行・桁、種類、元の表記を表示します。`PARSE` は 1 文の AST を 1 行の JSON で返します。2 回の `SELECT` を比べると、列名の後にカンマを残した場合に、どの位置で解析が止まるか分かります。
+
+```text
+{"kind":"SELECT","ast":{"table":"測定","columns":["*"]}}
+ERR sql at line 1, column 12: expected identifier, got FROM
+```
+
+エラーの後も入力を続けられます。`LEX` と `PARSE` は登録済みの表を参照せず、データや定義も変更しません。最後の `TABLES` は `(empty)`、`COUNT` は `0` です。**SQL を試すときは先頭に `PARSE` を付けてください。** 従来の `DELETE key` は今までどおりキーを削除します。
+
+- 1 行に 1 文を入力し、末尾には任意で `;` を 1 個付けられます。キーワードは ASCII 英字の大小を区別しません。識別子には下記のスキーマの規則を使い、予約語の名前は `"from"` のように囲みます。文字列は単一引用符で囲み、内部の引用符は `''` と重ねます。整数は符号付き 64 ビット十進数、真偽値は `TRUE` と `FALSE` です。
+- `WHERE` は列と値を `=`、`!=`、`<>`、`<`、`<=`、`>`、`>=` で比較できます。括弧でグループを指定でき、`AND` は `OR` より優先します。各リストは 256 項目まで、条件は比較 256 個、括弧 32 階層までです。`LEX` は最大 20,000 トークンと `EOF` を表示します。
+- 表や列の存在確認は行いません。結合、サブクエリ、コメント、`NULL` 値、複数文は未対応です。[文法と制限](docs/architecture.md#sql-の解析と-ast)と[日本語の学習資料](docs/learning/phase-06.md)で詳しく説明しています。
+
+## テーブルを定義して行を検証する
+
+新しいメモリ専用セッションで次の順に入力します。
 
 ```text
 DEFINE 測定 場所:STRING 気温:INT 有効:BOOL
@@ -35,7 +65,7 @@ EXIT
 go run ./cmd/terradb -db sensors.db
 ```
 
-`TerraDB v0.5.0` と表示されたら、次の順で入力し、範囲検索の結果とコンパクション前後の統計を確認します。
+`TerraDB v0.6.0` と表示されたら、次の順で入力し、範囲検索の結果とコンパクション前後の統計を確認します。
 
 ```text
 SET sensor:1 23.5 C
@@ -83,6 +113,8 @@ EXIT
 | `TABLES` | Go の文字列比較順に 1 行 1 表、0 件なら `(empty)` |
 | `DESCRIBE table` | 定義順に 1 行 1 列の `name:TYPE` |
 | `VALIDATE table value [value ...]` | 列数と型が合えば `OK`、不一致なら `ERR`。行は保存しない |
+| `LEX sql` | トークンごとに 1 始まりの行と桁、種類、元の表記 |
+| `PARSE sql` | SQL 1 文の AST を JSON で表示。エラーなら位置と理由 |
 | `HELP` | コマンドの使い方 |
 | `EXIT` | セッションを終了。標準入力の終了（EOF）でも終了 |
 
@@ -97,7 +129,7 @@ EXIT
 ## ストレージの仕組み
 
 - **読み書き**　[ストレージ](internal/storage/db.go)は変更を追記し、`File.Sync` が成功したら索引を更新して `OK` を返します。削除時は削除記録を追記します。`GET` は索引にある位置からレコードを読み、整合性を検証します。`RANGE` は下限を一度検索してからリーフ間のリンクをたどり、該当する各レコードを同じ手順で検証します。`KEYS` はリンクをたどるだけで、再ソートや値の読み出しは不要です。
-- **再起動**　[保存形式 v1](docs/storage-format.md) は Phase 2〜4 と共通です。木はファイルに保存しません。各レコードの CRC32 を検証し、記録順に索引を再構築します。既存の空ファイル、破損、未対応の形式を検出すると、ファイルを変更せずに起動を中止します。
+- **再起動**　[保存形式 v1](docs/storage-format.md) は Phase 2〜5 と共通です。木はファイルに保存しません。各レコードの CRC32 を検証し、記録順に索引を再構築します。既存の空ファイル、破損、未対応の形式を検出すると、ファイルを変更せずに起動を中止します。
 - **コンパクション**　元ファイルを先頭から読み、有効なキーの最新の `SET` だけを同じディレクトリの一時ファイルに書き出します。同期と検証を経て置換し、索引を新しい位置に更新します。
 
 ## 制約とデータ保護
@@ -112,11 +144,11 @@ EXIT
 
 [Phase 5 の学習資料](docs/learning/phase-05.md)では、型検証の流れと、定義を保存して再起動する手順を確認できます。[Phase 4 の学習資料](docs/learning/phase-04.md)では B+ 木の分割・削除と性能測定を扱います。
 
-`go test ./...` でスキーマ、B+ 木、ストレージ、CLI、再起動、異常系を検証できます。[CI](.github/workflows/ci.yml) は Linux と Windows で CLI を複数回起動し、範囲検索、コンパクション、再起動後の定義と型検証も確認します。
+`go test ./...` で SQL 解析、スキーマ、B+ 木、ストレージ、CLI、再起動、異常系を検証できます。[CI](.github/workflows/ci.yml) は Linux と Windows で CLI を複数回起動し、範囲検索、コンパクション、再起動後の定義と型検証、SQL 解析も確認します。
 
-[ロードマップ](docs/roadmap.md)では SQL 解析を Phase 6、SQL 実行を Phase 7 に予定しています。将来は、別プロジェクトのクラウドストレージ TerraDrive でメタデータ管理に使うことも想定しています。
+[ロードマップ](docs/roadmap.md)では、Phase 7 で SQL 実行エンジンを実装する予定です。将来は、別プロジェクトのクラウドストレージ TerraDrive でメタデータ管理に使うことも想定しています。
 
-[設計書](docs/architecture.md) · [開発ガイド](CONTRIBUTING.md) · [Phase 5 の引き継ぎ](docs/phase-05-handoff.md)
+[設計書](docs/architecture.md) · [開発ガイド](CONTRIBUTING.md) · [Phase 6 の引き継ぎ](docs/phase-06-handoff.md)
 
 ## ライセンス
 
