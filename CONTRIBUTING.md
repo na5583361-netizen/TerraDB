@@ -1,5 +1,7 @@
 # TerraDB 開発ガイド
 
+新しいチャットで作業を引き継ぐときは、`git status --short --branch` と `git log -1 --oneline` で現在地を確かめます。[開発規約](AGENTS.md)と [Phase 3 の引き継ぎ](docs/phase-03-handoff.md)を読み、手元のブランチに対象の実装が含まれているか確認してください。
+
 ## 開発を始める
 
 Linux または Windows に [Go](https://go.dev/dl/) 1.26.0 以上をインストールします。現在は標準ライブラリだけで動くため、外部 DB や認証情報は不要です。リポジトリのルートで実行してください。
@@ -9,7 +11,9 @@ go version
 go run ./cmd/terradb -db :memory:
 ```
 
-`TerraDB v0.2.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`EXIT` を順に入力します。`OK` と `Hello TerraDB` が返り、終了することを確認します。`-db :memory:` の場合はデータが残りません。永続化の検証には [Phase 2 の学習資料](docs/learning/phase-02.md)にある一時パスを使います。
+`TerraDB v0.3.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`EXIT` を順に入力します。`OK` と `Hello TerraDB` が返り、終了することを確認します。`-db :memory:` では終了時にデータが消え、`COMPACT` は使えません。
+
+ファイルを使う検証では、ハードリンクが使えるローカルディレクトリに未使用のパスを用意します。[Phase 3 の実験](docs/learning/phase-03.md)に従い、`COMPACT` の前後で `STATS` と全キーの値を確認し、同じパスを再度開いて削除済みキーが復活しないことを確かめます。Go テストでは `t.TempDir()` を使います。
 
 ## 変更を準備する
 
@@ -30,8 +34,10 @@ go run ./cmd/terradb -db :memory:
 
 `gofmt -l .` にファイル名が表示されたら、自分が変更したファイルを `gofmt -w cmd/terradb/main.go` のように指定して整形し、再確認します。テストをキャッシュなしで詳しく見るには `go test -count=1 -v ./...` を実行します。
 
-[GitHub Actions](.github/workflows/ci.yml) は push とプルリクエストを契機に Go 1.26 系で Linux と Windows の検証を行います。CLI は同じ一時ファイルを使って 3 回起動し、更新と削除が再起動後も反映されることを確認します。保存形式を変更する場合は[仕様書](docs/storage-format.md)とテストの固定バイト列を照合し、従来のファイルの扱いを明記します。
+[GitHub Actions](.github/workflows/ci.yml) は push とプルリクエストを契機に Go 1.26 系で Linux と Windows の検証を行います。CLI は同じデータファイルを使って 3 回起動し、コンパクションによる縮小と再起動後の更新・削除の結果を確認します。
+
+ストレージを変更する場合は[保存形式の仕様](docs/storage-format.md)とテストの固定バイト列を照合し、従来のファイルの扱いを明記します。置換に関わる変更では、途中失敗時も元のデータを取り出せることを確認します。調査中は DB と退避ファイルを保全し、実データを障害テストに使わないでください。
 
 ## レビューを依頼する
 
-`git status --short` と差分を確認し、秘密情報や生成したデータファイルを含めないでください。プルリクエストには対象 Phase、変更理由、確認手順、実行環境と結果、未確認の項目と理由を書いてください。保存形式に影響する場合は、既存データの扱いと失敗時の復旧方法も説明します。
+`git status --short` と差分を確認し、秘密情報や生成した DB、ロック、一時ファイル、退避ファイルを含めないでください。プルリクエストには対象 Phase、変更理由、確認手順、実行環境と結果、未確認の項目と理由を書いてください。保存形式に影響する場合は、既存データの扱いと失敗時の復旧方法も説明します。

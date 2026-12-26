@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Phase 3 — Compaction and storage statistics (v0.3.0)
+
+- Replaced the file-backed value map with an index of byte offsets. `GET` now reads the requested record, checks its CRC32 and verifies that the key matches. The Phase 2 file format remains unchanged.
+- Added `COMPACT` to retain the latest record for each live key. TerraDB syncs and verifies a temporary file before replacement and keeps a hard link to the original during the switch. Startup checks for interrupted replacements.
+- Added `STATS` for active keys, physical and obsolete records, file size and sizes before and after the last successful compaction in this session. In `-db :memory:` mode only the active key count varies and `COMPACT` returns an error.
+- Extended tests and CI to cover compaction, file shrinkage and data across restarts. Added a [Japanese walkthrough](docs/learning/phase-03.md) and [development handoff](docs/phase-03-handoff.md).
+
 ### Phase 2 — Persistent key-value store (v0.2.0)
 
 - The CLI now opens `terradb.db` in the working directory by default. Choose a path with `-db PATH` or use `-db :memory:` for a temporary Phase 1 session.
