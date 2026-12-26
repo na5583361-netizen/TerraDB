@@ -93,7 +93,10 @@ func (db *DB) writeCompact(tmp *os.File) error {
 		return err
 	}
 	err := scan(db.file, db.size, func(offset int64, rec record) error {
-		if rec.op != opSet || db.offsets[rec.key] != offset {
+		if rec.op != opSet {
+			return nil
+		}
+		if latest, ok := db.offsets.Get(rec.key); !ok || latest != offset {
 			return nil
 		}
 		buf, err := encodeRecord(rec)
@@ -131,8 +134,9 @@ func (db *DB) compare(other *DB) error {
 	if db.Count() != other.Count() {
 		return errors.New("key counts differ")
 	}
-	for key := range db.offsets {
-		value, _, err := db.Get(key)
+	checked := 0
+	for key, offset := range db.offsets.All() {
+		value, err := db.readValue(key, offset)
 		if err != nil {
 			return err
 		}
@@ -143,6 +147,10 @@ func (db *DB) compare(other *DB) error {
 		if !ok || got != value {
 			return errors.New("database contents differ")
 		}
+		checked++
+	}
+	if checked != db.Count() {
+		return errors.New("incomplete index traversal")
 	}
 	return nil
 }

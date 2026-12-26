@@ -94,7 +94,7 @@ func TestFailedWriteStopsFurtherAppends(t *testing.T) {
 func TestSyncPerChangeAndCloseError(t *testing.T) {
 	want := errors.New("close failed")
 	file := &faultFile{closeErr: want}
-	db := &DB{file: file, offsets: make(map[string]int64)}
+	db := &DB{file: file}
 	if err := db.Set("k", "v"); err != nil {
 		t.Fatal(err)
 	}

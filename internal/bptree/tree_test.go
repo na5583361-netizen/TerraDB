@@ -196,7 +196,7 @@ func TestRangeBoundsAndEarlyStop(t *testing.T) {
 	var tree Tree[int64]
 	want := make(map[string]int64)
 	checkRange(t, &tree, want, "", "z")
-	if tree.Delete("missing") || tree.Exists("missing") {
+	if tree.Keys() != nil || tree.Delete("missing") || tree.Exists("missing") {
 		t.Fatal("empty tree contains a key")
 	}
 	for i, key := range []string{"猫", "A", "a", "aa", "", "あ", "10", "2", "a\x00", "\xff", "\xffa"} {

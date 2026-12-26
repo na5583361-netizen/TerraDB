@@ -120,6 +120,9 @@ func (n *node[V]) split() (string, *node[V]) {
 
 // Keys returns a sorted snapshot.
 func (t *Tree[V]) Keys() []string {
+	if t.count == 0 {
+		return nil
+	}
 	keys := make([]string, 0, t.count)
 	for key := range t.All() {
 		keys = append(keys, key)
