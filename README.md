@@ -2,40 +2,67 @@
 
 [日本語](README.ja.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
 
-TerraDB is a learning project that builds a database engine from scratch in Go. It follows a record from an in-memory key-value store to on-disk storage, indexed queries and crash recovery. Each phase pairs working code with tests and Japanese notes on how it works.
+TerraDB is a database engine built from scratch in Go as a learning project. **Phase 2 (v0.2.0)** adds a persistent string key-value store using only the Go standard library. Updates are appended to a binary file. Reads use an in-memory map rebuilt at startup.
 
-**Phase 0 — CLI and development setup.** The CLI prints a startup message and exits. It does not yet store data or accept queries. The only dependency is the Go standard library.
+## Try it
 
-## Run it
-
-With Go 1.26.0 or later, run this command from the repository root on Linux or Windows.
+With Go 1.26.0 or later on Linux or Windows, run the following from the repository root. Use a fresh file for this example.
 
 ```sh
-go run ./cmd/terradb
+go run ./cmd/terradb -db sensors.db
 ```
+
+After `TerraDB v0.2.0` appears, enter these commands. Both writes return `OK`.
 
 ```text
-TerraDB dev
+SET sensor:1 23.5 C
+SET sensor:1 24.0 C
+EXIT
 ```
 
-## What to review
+Run the same command again, then enter the next three lines. The replies are `24.0 C` and `1`. Updating a key replaces its value without adding another key.
 
-- [CLI](cmd/terradb/main.go) — `main` handles process exit and diagnostics. The small `run` function accepts an `io.Writer` so the same code can write to a terminal or a test buffer.
-- [Tests](cmd/terradb/main_test.go) — One test checks the exact output, including the newline. A second test forces a write failure and checks that the caller receives the error.
-- [CI](.github/workflows/ci.yml) — GitHub Actions is configured to check formatting, run static analysis and tests, build the project and start the CLI on Linux and Windows.
+```text
+GET sensor:1
+COUNT
+EXIT
+```
 
-## Development path
-
-| Planned phases | Engineering question |
+| Startup option | Storage |
 | --- | --- |
-| 1–4 · Storage | How do updates survive a restart, and how can a B+ tree speed up lookups? |
-| 5–7 · Queries | How does SQL become operations on typed rows? |
-| 8–9 · Transactions | Which changes should survive a crash, and how can a write-ahead log recover them? |
-| 10–12 · Tools and evaluation | How can clients access the engine, and how can we measure its performance? |
+| No flags | `terradb.db` in the current working directory |
+| `-db PATH` | A local file in an existing directory, created if missing |
+| `-db :memory:` | Phase 1 behavior. All data disappears on exit |
 
-The plan is to implement storage, indexing and SQL processing directly in Go. A potential future use is metadata management for TerraDrive, a separate cloud storage project.
+## Commands
 
-See the [Phase 0 walkthrough](docs/learning/phase-00.md) and [contribution guide](CONTRIBUTING.md) for local checks and design notes in Japanese.
+| Command | Response |
+| --- | --- |
+| `SET key value` | `OK` after inserting or replacing the value |
+| `GET key` | The value, or `NOT FOUND` |
+| `DELETE key` | `OK` if deleted, otherwise `NOT FOUND` |
+| `EXISTS key` | `true` or `false` |
+| `KEYS` | One key per line in Go string order, or `(empty)` |
+| `COUNT` | Number of distinct keys |
+| `HELP` | Command reference |
+| `EXIT` | Ends the session, as does end of input (EOF) |
+
+Enter one command per line. Command names are case-insensitive. Keys are case-sensitive and cannot contain whitespace. Keys and values support Japanese text. In `SET`, the first non-whitespace character after the key starts the value. Internal and trailing spaces are preserved. Quotes are literal. Missing values and invalid commands produce an `ERR` reply and leave the session open.
+
+## What survives a restart
+
+- The [storage layer](internal/storage/db.go) appends a record and waits for `File.Sync` before updating the [in-memory index](internal/kv/store.go) and returning `OK`. Deletes append a marker. Old bytes remain on disk.
+- Each file has one writer. On startup, TerraDB validates the [file format](docs/storage-format.md), checks every record's CRC32 and replays changes in order. An existing empty, damaged or incompatible file stops startup and is left unchanged.
+- Persistent keys are limited to 64 KiB and values to 16 MiB. The [CLI](cmd/terradb/main.go) accepts up to 17 MiB per line including line endings.
+- A failed write or sync stops the session. An unacknowledged update may still be present. Preserve the original file if a check fails. There is no automatic repair or guarantee against power loss.
+
+## Development
+
+Run `go test ./...` for the store, codec, restart and I/O failure tests. [CI](.github/workflows/ci.yml) also verifies a three-process CLI session on Linux and Windows. The [Phase 2 walkthrough](docs/learning/phase-02.md) includes a byte-by-byte example in Japanese.
+
+The [roadmap](docs/roadmap.md) covers compaction, B+ trees, SQL, transactions and crash recovery. A potential future use is metadata management for TerraDrive, a separate cloud storage project.
+
+[Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 

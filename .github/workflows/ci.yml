@@ -30,5 +30,14 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: go build ./...
-      - name: Start CLI
-        run: go run ./cmd/terradb
+      - name: Verify CLI persistence across three processes
+        shell: bash
+        run: |
+          dir=$(mktemp -d)
+          db="$dir/terradb.db"
+          first=$(printf '%s\n' 'SET message old' 'SET message Hello TerraDB' 'EXIT' | go run ./cmd/terradb -db "$db")
+          [[ "$first" == *$'\nOK\nOK' ]]
+          second=$(printf '%s\n' 'GET message' 'DELETE message' | go run ./cmd/terradb -db "$db")
+          [[ "$second" == *$'\nHello TerraDB\nOK' ]]
+          third=$(printf '%s\n' 'GET message' 'COUNT' | go run ./cmd/terradb -db "$db")
+          [[ "$third" == *$'\nNOT FOUND\n0' ]]

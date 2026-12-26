@@ -6,10 +6,10 @@ Linux または Windows に [Go](https://go.dev/dl/) 1.26.0 以上をインス�
 
 ```sh
 go version
-go run ./cmd/terradb
+go run ./cmd/terradb -db :memory:
 ```
 
-`TerraDB dev` が 1 行表示され、コマンドが終了すれば起動確認は完了です。処理の流れは [Phase 0 の学習資料](docs/learning/phase-00.md)で追えます。
+`TerraDB v0.2.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`EXIT` を順に入力します。`OK` と `Hello TerraDB` が返り、終了することを確認します。`-db :memory:` の場合はデータが残りません。永続化の検証には [Phase 2 の学習資料](docs/learning/phase-02.md)にある一時パスを使います。
 
 ## 変更を準備する
 
@@ -25,12 +25,12 @@ gofmt -l .
 go vet ./...
 go test ./...
 go build ./...
-go run ./cmd/terradb
+go run ./cmd/terradb -db :memory:
 ```
 
 `gofmt -l .` にファイル名が表示されたら、自分が変更したファイルを `gofmt -w cmd/terradb/main.go` のように指定して整形し、再確認します。テストをキャッシュなしで詳しく見るには `go test -count=1 -v ./...` を実行します。
 
-[GitHub Actions](.github/workflows/ci.yml) は push とプルリクエストを契機に Go 1.26 系で上の項目を Linux と Windows のそれぞれで確認します。別の OS 向けにビルドできても、その OS 特有の実行時の問題は残る可能性があります。
+[GitHub Actions](.github/workflows/ci.yml) は push とプルリクエストを契機に Go 1.26 系で Linux と Windows の検証を行います。CLI は同じ一時ファイルを使って 3 回起動し、更新と削除が再起動後も反映されることを確認します。保存形式を変更する場合は[仕様書](docs/storage-format.md)とテストの固定バイト列を照合し、従来のファイルの扱いを明記します。
 
 ## レビューを依頼する
 
