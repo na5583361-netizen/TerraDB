@@ -24,6 +24,9 @@ func (e *Error) Error() string {
 }
 
 const (
+	// MaxInputBytes also bounds SQL supplied directly through the Go API.
+	MaxInputBytes = 17 << 20
+
 	Identifier = "identifier"
 	Integer    = "integer"
 	String     = "string"
@@ -84,9 +87,10 @@ func wordKind(text string) string {
 	// A Unicode case fold could turn a valid identifier such as ſet into SET.
 	if strings.IndexFunc(text, func(r rune) bool { return r > unicode.MaxASCII }) < 0 {
 		switch upper := strings.ToUpper(text); upper {
-		case "CREATE", "TABLE", "INSERT", "INTO", "VALUES", "SELECT", "FROM",
+		case "CREATE", "DROP", "TABLE", "INSERT", "INTO", "VALUES", "SELECT", "FROM",
 			"UPDATE", "SET", "DELETE", "WHERE", "STRING", "INT", "BOOL",
-			"TRUE", "FALSE", "AND", "OR", "NULL":
+			"TRUE", "FALSE", "AND", "OR", "IS", "NOT", "NULL",
+			"ORDER", "BY", "ASC", "DESC", "LIMIT":
 			return upper
 		}
 	}
@@ -95,6 +99,9 @@ func wordKind(text string) string {
 
 // Next returns a stable EOF at the end of input. Stop on the first error.
 func (l *Lexer) Next() (Token, error) {
+	if len(l.input) > MaxInputBytes {
+		return Token{}, &Error{l.pos, "SQL input exceeds 17 MiB"}
+	}
 	r, size := l.peek()
 	for unicode.IsSpace(r) {
 		l.advance(r, size)

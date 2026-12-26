@@ -18,14 +18,19 @@ func TestStatements(t *testing.T) {
 	}{
 		{"cReAtE TABLE 測定(場所 string,気温 INT,有効 Bool);", "CREATE TABLE",
 			CreateTable{"測定", []ColumnDef{{"場所", schema.String}, {"気温", schema.Int}, {"有効", schema.Bool}}}},
+		{"DrOp TaBlE 測定;", "DROP TABLE", DropTable{Table: "測定"}},
+		{`DROP TABLE "order"`, "DROP TABLE", DropTable{Table: "order"}},
 		{"insert into t VALUES ('O''Brien; 猫',-02,TrUe,'','a\\b','12')", "INSERT",
 			Insert{"t", nil, []Literal{{schema.String, "O'Brien; 猫"}, {schema.Int, int64(-2)}, {schema.Bool, true},
 				{schema.String, ""}, {schema.String, "a\\b"}, {schema.String, "12"}}}},
 		{"INSERT INTO T (B,a) VALUES (-9223372036854775808,+9223372036854775807)", "INSERT",
 			Insert{"T", []string{"B", "a"}, []Literal{{schema.Int, int64(math.MinInt64)}, {schema.Int, int64(math.MaxInt64)}}}},
-		{" SELECT*FROM 未登録 ;\r\n", "SELECT", Select{"未登録", []string{"*"}, nil}},
+		{" SELECT*FROM 未登録 ;\r\n", "SELECT", Select{Table: "未登録", Columns: []string{"*"}}},
 		{"select か\u3099, が, _4, ſet, \"FROM\"\nFrom \"select\"", "SELECT",
-			Select{"select", []string{"か\u3099", "が", "_4", "ſet", "FROM"}, nil}},
+			Select{Table: "select", Columns: []string{"か\u3099", "が", "_4", "ſet", "FROM"}}},
+		{"UPDATE t SET v='  未登録''A  ' WHERE v is null", "UPDATE",
+			Update{"t", []Assignment{{"v", Literal{schema.String, "  未登録'A  "}}}, NullTest{"v", "IS NULL"}}},
+		{"DELETE FROM t WHERE v IS NOT NULL", "DELETE", Delete{"t", NullTest{"v", "IS NOT NULL"}}},
 		{"UPDATE t SET a=FALSE, b='true' WHERE id <> 0;", "UPDATE",
 			Update{"t", []Assignment{{"a", Literal{schema.Bool, false}}, {"b", Literal{schema.String, "true"}}},
 				Comparison{"id", "<>", Literal{schema.Int, int64(0)}}}},
@@ -36,6 +41,31 @@ func TestStatements(t *testing.T) {
 		got, err := Parse(tt.input)
 		if err != nil || !reflect.DeepEqual(got, tt.want) || got.Kind() != tt.kind {
 			t.Errorf("Parse(%q) = %#v, %v, want %s %#v", tt.input, got, err, tt.kind, tt.want)
+		}
+	}
+}
+
+func TestSelectClauses(t *testing.T) {
+	ten, zero, max := int64(10), int64(0), int64(math.MaxInt64)
+	for _, tt := range []struct {
+		input string
+		want  Select
+	}{
+		{"SELECT name FROM users WHERE age >= 18 ORDER BY name LIMIT 10;", Select{
+			Table: "users", Columns: []string{"name"},
+			Where:   Comparison{"age", ">=", Literal{schema.Int, int64(18)}},
+			OrderBy: []OrderTerm{{"name", "ASC"}}, Limit: &ten,
+		}},
+		{`select * from 測定 where 値 is Not Null
+			OrDeR By 場所 dEsC, "limit" AsC, 名前 LiMiT 000;`, Select{
+			Table: "測定", Columns: []string{"*"}, Where: NullTest{"値", "IS NOT NULL"},
+			OrderBy: []OrderTerm{{"場所", "DESC"}, {"limit", "ASC"}, {"名前", "ASC"}}, Limit: &zero,
+		}},
+		{"SELECT * FROM t ORDER BY x DESC", Select{Table: "t", Columns: []string{"*"}, OrderBy: []OrderTerm{{"x", "DESC"}}}},
+		{"SELECT * FROM t LIMIT 9223372036854775807", Select{Table: "t", Columns: []string{"*"}, Limit: &max}},
+	} {
+		if got, err := Parse(tt.input); err != nil || !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("Parse(%q) = %#v, %v, want %#v", tt.input, got, err, tt.want)
 		}
 	}
 }
@@ -52,9 +82,11 @@ func TestConditionPrecedence(t *testing.T) {
 		{"a<0 or b>=1 AND c<=2 OR d>3", Logical{"OR", Logical{"OR", a, Logical{"AND", b, c}}, d}},
 		{"(a<0 OR b>=1) and (c<=2 or d>3)", Logical{"AND", Logical{"OR", a, b}, Logical{"OR", c, d}}},
 		{"((a<0)) AND b>=1 AND c<=2", Logical{"AND", Logical{"AND", a, b}, c}},
+		{"a<0 OR b IS NULL AND (c IS NOT NULL OR d>3)",
+			Logical{"OR", a, Logical{"AND", NullTest{"b", "IS NULL"}, Logical{"OR", NullTest{"c", "IS NOT NULL"}, d}}}},
 	} {
 		got, err := Parse("SELECT a FROM t WHERE " + tt.where)
-		if err != nil || !reflect.DeepEqual(got, Select{"t", []string{"a"}, tt.want}) {
+		if err != nil || !reflect.DeepEqual(got, Select{Table: "t", Columns: []string{"a"}, Where: tt.want}) {
 			t.Errorf("%s: got %#v, %v, want WHERE %#v", tt.where, got, err, tt.want)
 		}
 	}
@@ -62,7 +94,8 @@ func TestConditionPrecedence(t *testing.T) {
 
 func TestParseErrors(t *testing.T) {
 	for _, input := range []string{
-		"", " ;", "DROP TABLE x", "ſelect * from x", "SELECT * FROM t;;", "DELETE FROM a; DELETE FROM b",
+		"", " \t\r\n", " ;", "DROP x", "DROP TABLE", "DROP TABLE x,y", "DROP TABLE x; DROP TABLE y",
+		"ſelect * from x", "SELECT * FROM t;;", "DELETE FROM a; DELETE FROM b",
 		"CREATE t (a INT)", "CREATE TABLE t()", "CREATE TABLE t (x)", "CREATE TABLE t (x FLOAT)",
 		"CREATE TABLE t (x ınt)", "CREATE TABLE t(a INT,)", "CREATE TABLE t(a INT b INT)",
 		"INSERT t VALUES (1)", "INSERT INTO t () VALUES(1)", "INSERT INTO t (a,) VALUES (1)",
@@ -75,6 +108,14 @@ func TestParseErrors(t *testing.T) {
 		"SELECT * FROM t trailing", "SELECT * FROM t;@", "SELECT * FROM t JOIN u", "SELECT * FROM t WHERE ()",
 		"SELECT * FROM t WHERE x == 1", "SELECT * FROM t WHERE x > y", "SELECT * FROM t WHERE y=1 AND",
 		"SELECT * FROM t WHERE (x = 0", "SELECT * FROM t WHERE x=0)", "SELECT a FROM t WHERE x = 1 OR OR x = 2",
+		"SELECT * FROM t WHERE x IS", "SELECT * FROM t WHERE x IS NOT", "SELECT * FROM t WHERE x IS TRUE",
+		"SELECT * FROM t WHERE x = NULL", "SELECT * FROM t WHERE x NOT NULL", "SELECT * FROM t WHERE x IS NULL NULL",
+		"SELECT * FROM t ORDER", "SELECT * FROM t ORDER BY", "SELECT * FROM t ORDER BY x,",
+		"SELECT * FROM t ORDER BY x DESC ASC", "SELECT * FROM t ORDER BY x WHERE a=1",
+		"SELECT * FROM t LIMIT", "SELECT * FROM t LIMIT -1", "SELECT * FROM t LIMIT +1",
+		"SELECT * FROM t LIMIT 1.2", "SELECT * FROM t LIMIT '10'", "SELECT * FROM t LIMIT 9223372036854775808",
+		"SELECT * FROM t LIMIT 1 ORDER BY x", "SELECT * FROM t LIMIT 1 LIMIT 2", "SELECT * FROM t LIMIT 1;@",
+		"UPDATE t SET x=1 LIMIT 1", "DELETE FROM t ORDER BY x",
 		"UPDATE t SET", "UPDATE t SET x!=2", "UPDATE t SET x=1,", "UPDATE t SET x=1+2", "UPDATE t SET x='oops",
 		"DELETE t", "DELETE FROM t WHERE", "DELETE FROM t WHERE x", "DELETE FROM t WHERE =1",
 	} {
@@ -95,6 +136,10 @@ func TestParseDiagnostics(t *testing.T) {
 		{"UPDATE t SET 名=", "9223372036854775808;", "integer outside int64 range"},
 		{"DELETE FROM t; ", "SELECT * FROM u", "expected end of statement, got SELECT"},
 		{"SELECT * FROM 表; ", "\xff", "invalid UTF-8"},
+		{"DROP ", "測定", "expected TABLE, got identifier"},
+		{"SELECT * FROM 表 WHERE 列 IS NOT ", ";", "expected NULL, got ;"},
+		{"SELECT * FROM 表\nORDER BY 名, ", "LIMIT 1", "expected identifier, got LIMIT"},
+		{"SELECT * FROM 表 LIMIT ", "", "expected non-negative integer after LIMIT, got EOF"},
 	} {
 		_, err := Parse(tt.before + tt.at)
 		line := tt.before[strings.LastIndexByte(tt.before, '\n')+1:]
@@ -111,11 +156,15 @@ func TestParseLimits(t *testing.T) {
 	where := "SELECT * FROM t WHERE "
 	nested := strings.Repeat("(", maxNesting) + "x=1" + strings.Repeat(")", maxNesting)
 	chain := strings.Repeat("x=1 OR ", maxComparisons-1) + "x=1"
+	nulls := strings.Repeat("x IS NULL AND ", maxComparisons-1) + "x IS NOT NULL"
+	sort := "SELECT * FROM t ORDER BY " + columns
 	for _, tt := range []struct{ valid, tooMany string }{
 		{"SELECT * FROM " + name, "SELECT * FROM " + name + "a"},
 		{"SELECT " + columns + " FROM t", "SELECT " + columns + ",b FROM t"},
 		{where + nested, where + "(" + nested + ")"},
 		{where + chain, where + chain + " OR x=1"},
+		{where + nulls, where + nulls + " AND y=1"},
+		{sort, sort + ",b"},
 	} {
 		if _, err := Parse(tt.valid); err != nil {
 			t.Errorf("error at limit: %v", err)
@@ -126,8 +175,27 @@ func TestParseLimits(t *testing.T) {
 	}
 }
 
+func TestSQLInputSize(t *testing.T) {
+	const query = "SELECT * FROM t"
+	input := query + strings.Repeat(" ", MaxInputBytes-len(query)+1)
+	if _, err := Parse(input[:MaxInputBytes]); err != nil {
+		t.Fatalf("SQL at limit: %v", err)
+	}
+	for _, input := range []string{input, strings.Repeat("表", MaxInputBytes/3+1)} {
+		_, lexErr := NewLexer(input).Next()
+		stmt, parseErr := Parse(input)
+		if stmt != nil || lexErr == nil || parseErr == nil || !reflect.DeepEqual(lexErr, parseErr) ||
+			parseErr.Error() != "sql at line 1, column 1: SQL input exceeds 17 MiB" {
+			t.Fatalf("oversize SQL: got %#v, %v, %v", stmt, lexErr, parseErr)
+		}
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	for _, input := range []string{"", "\xff", "select 名前 from 表 where a=0 or (x=1 and y='a'';b')",
+		"DROP TABLE t;", "SELECT name FROM users WHERE age >= 18 ORDER BY name LIMIT 10;",
+		"select * from t where a is null or b is not null order by a desc, b limit 0",
+		"SELECT * FROM t WHERE x IS NOT", "SELECT * FROM t LIMIT -1", "UPDATE t SET x='未完",
 		"CREATE TABLE t (x BOOL)", "UPDATE t SET v=-1", "DELETE FROM t;", "INSERT INTO t VALUES ('猫',TRUE)"} {
 		f.Add(input)
 	}

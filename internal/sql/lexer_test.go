@@ -27,7 +27,8 @@ func TestLexerPositions(t *testing.T) {
 }
 
 func TestLexerKinds(t *testing.T) {
-	const symbols = "create table insert into values select from update set delete where " +
+	const symbols = "create drop table insert into values select from update set delete where " +
+		"order by asc desc limit is not " +
 		"string int bool true false and or null ( ) , ; * = != <> < <= > >="
 	for _, word := range strings.Fields(symbols) {
 		got, err := NewLexer(word).Next()
@@ -77,4 +78,38 @@ func TestErrorLocation(t *testing.T) {
 	if err == nil || err.Error() != "sql at line 2, column 2: unterminated string" {
 		t.Fatalf("unexpected diagnostic: %v", err)
 	}
+}
+
+func FuzzLexer(f *testing.F) {
+	for _, input := range []string{"", "\xff", " '東京''駅' >= -2", "SELECT * FROM 表 WHERE 名前 IS NOT NULL", "x\r\n'未完", "😄"} {
+		f.Add(input)
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		l := NewLexer(input)
+		end := 0
+		for {
+			tok, err := l.Next()
+			if err != nil {
+				e, ok := err.(*Error)
+				if !ok || e.Pos.Offset < end || e.Pos.Offset > len(input) {
+					t.Fatalf("invalid error after byte %d: %v", end, err)
+				}
+				return
+			}
+			start := tok.Pos.Offset
+			if start < end || start > len(input) || strings.TrimSpace(input[end:start]) != "" {
+				t.Fatalf("invalid token position after byte %d: %+v", end, tok)
+			}
+			if tok.Kind == EOF {
+				if start != len(input) {
+					t.Fatal("premature EOF")
+				}
+				return
+			}
+			if len(tok.Text) == 0 || !strings.HasPrefix(input[start:], tok.Text) {
+				t.Fatalf("lexer did not consume the original text: %+v", tok)
+			}
+			end = start + len(tok.Text)
+		}
+	})
 }

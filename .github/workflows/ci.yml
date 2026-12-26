@@ -53,8 +53,8 @@ jobs:
           [[ "$first" == *$'\nOK\nOK\n1' ]]
           second=$(printf '%s\n' 'VALIDATE readings "city hall" "20" true' 'COMPACT' 'TABLES' | go run ./cmd/terradb -db "$db")
           [[ "$second" == *$'\nERR schema: column "temp" expects INT\nOK\nreadings' ]]
-          third=$(printf '%s\n' 'DESCRIBE readings' 'VALIDATE readings "city hall" 20 true' 'GET readings' | go run ./cmd/terradb -db "$db")
-          [[ "$third" == *$'\nsite:STRING\ntemp:INT\nactive:BOOL\nOK\nold' ]]
+          third=$(printf '%s\n' 'PARSE DROP TABLE readings;' 'DESCRIBE readings' 'VALIDATE readings "city hall" 20 true' 'GET readings' | go run ./cmd/terradb -db "$db")
+          [[ "$third" == *$'\n{"kind":"DROP TABLE","ast":{"table":"readings"}}\nsite:STRING\ntemp:INT\nactive:BOOL\nOK\nold' ]]
       - name: Verify SQL inspection and recovery from syntax errors
         shell: bash
         run: |

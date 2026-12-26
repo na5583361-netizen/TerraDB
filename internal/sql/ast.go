@@ -19,6 +19,10 @@ type ColumnDef struct {
 	Type schema.Type `json:"type"`
 }
 
+type DropTable struct {
+	Table string `json:"table"`
+}
+
 type Insert struct {
 	Table   string    `json:"table"`
 	Columns []string  `json:"columns,omitempty"` // nil means declaration order
@@ -26,9 +30,16 @@ type Insert struct {
 }
 
 type Select struct {
-	Table   string    `json:"table"`
-	Columns []string  `json:"columns"` // "*" alone denotes all columns
-	Where   Condition `json:"where,omitempty"`
+	Table   string      `json:"table"`
+	Columns []string    `json:"columns"` // "*" alone denotes all columns
+	Where   Condition   `json:"where,omitempty"`
+	OrderBy []OrderTerm `json:"orderBy,omitempty"`
+	Limit   *int64      `json:"limit,omitempty"` // nil distinguishes omission from LIMIT 0
+}
+
+type OrderTerm struct {
+	Column    string `json:"column"`
+	Direction string `json:"direction"` // ASC (default) or DESC
 }
 
 type Update struct {
@@ -48,6 +59,7 @@ type Delete struct {
 }
 
 func (CreateTable) Kind() string { return "CREATE TABLE" }
+func (DropTable) Kind() string   { return "DROP TABLE" }
 func (Insert) Kind() string      { return "INSERT" }
 func (Select) Kind() string      { return "SELECT" }
 func (Update) Kind() string      { return "UPDATE" }
@@ -60,7 +72,7 @@ type Literal struct {
 	Value any         `json:"value"`
 }
 
-// Condition is a comparison or a logical combination of two conditions.
+// Condition is a comparison, a null test or a logical combination of two conditions.
 type Condition interface {
 	condition()
 }
@@ -71,6 +83,12 @@ type Comparison struct {
 	Value    Literal `json:"value"`
 }
 
+// NullTest has no right-hand literal. Phase 5 column types remain unchanged.
+type NullTest struct {
+	Column   string `json:"column"`
+	Operator string `json:"operator"` // IS NULL or IS NOT NULL
+}
+
 type Logical struct {
 	Operator string    `json:"operator"`
 	Left     Condition `json:"left"`
@@ -78,4 +96,5 @@ type Logical struct {
 }
 
 func (Comparison) condition() {}
+func (NullTest) condition()   {}
 func (Logical) condition()    {}

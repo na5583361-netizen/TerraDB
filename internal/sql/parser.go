@@ -72,6 +72,9 @@ func (p *parser) statement() Statement {
 		stmt.Columns = list(p, p.columnDef)
 		p.require(")")
 		return stmt
+	case p.accept("DROP"):
+		p.require("TABLE")
+		return DropTable{Table: p.name()}
 	case p.accept("INSERT"):
 		p.require("INTO")
 		stmt := Insert{Table: p.name()}
@@ -85,16 +88,7 @@ func (p *parser) statement() Statement {
 		p.require(")")
 		return stmt
 	case p.accept("SELECT"):
-		var stmt Select
-		if p.accept("*") {
-			stmt.Columns = []string{"*"}
-		} else {
-			stmt.Columns = list(p, p.name)
-		}
-		p.require("FROM")
-		stmt.Table = p.name()
-		stmt.Where = p.where()
-		return stmt
+		return p.selectStatement()
 	case p.accept("UPDATE"):
 		stmt := Update{Table: p.name()}
 		p.require("SET")
@@ -105,9 +99,55 @@ func (p *parser) statement() Statement {
 		p.require("FROM")
 		return Delete{Table: p.name(), Where: p.where()}
 	default:
-		p.expected("CREATE, INSERT, SELECT, UPDATE or DELETE")
+		p.expected("CREATE, DROP, INSERT, SELECT, UPDATE or DELETE")
 		return nil
 	}
+}
+
+func (p *parser) selectStatement() Select {
+	var stmt Select
+	if p.accept("*") {
+		stmt.Columns = []string{"*"}
+	} else {
+		stmt.Columns = list(p, p.name)
+	}
+	p.require("FROM")
+	stmt.Table = p.name()
+	stmt.Where = p.where()
+	if p.accept("ORDER") {
+		p.require("BY")
+		stmt.OrderBy = list(p, p.orderTerm)
+	}
+	if p.accept("LIMIT") {
+		stmt.Limit = p.limit()
+	}
+	return stmt
+}
+
+func (p *parser) orderTerm() OrderTerm {
+	term := OrderTerm{Column: p.name(), Direction: "ASC"}
+	if p.accept("DESC") {
+		term.Direction = "DESC"
+	} else {
+		p.accept("ASC")
+	}
+	return term
+}
+
+func (p *parser) limit() *int64 {
+	if p.tok.Kind != Integer {
+		p.expected("non-negative integer after LIMIT")
+		return nil
+	}
+	// LIMIT takes decimal digits only, within the positive half of int64.
+	n, err := strconv.ParseUint(p.tok.Text, 10, 63)
+	if err != nil {
+		p.fail("LIMIT must be decimal digits in the range 0 to 9223372036854775807")
+		return nil
+	}
+	p.next()
+	limit := int64(n)
+	return &limit
 }
 
 // All comma-separated lists are nonempty and follow the schema's row limit.

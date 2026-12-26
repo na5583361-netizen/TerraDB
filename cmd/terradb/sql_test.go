@@ -18,10 +18,12 @@ PARSE INSERT INTO 測定 VALUES ('東京 駅', -2)
 PARSE SELECT * FROM 測定;
 PARSE UPDATE 測定 SET 値 = 0 WHERE 場所 = '東京 駅'
 PARSE DELETE FROM 測定;
+PARSE DROP TABLE 測定;
 PARSE
 PARSE SELECT 名, FROM 測定
 PARSE INSERT INTO 測定 VALUES ('未完)
 PARSE DELETE FROM 測定; DELETE FROM 測定;
+PARSE SELECT * FROM 測定 LIMIT -1
 TABLES
 DESCRIBE 測定
 VALIDATE 測定 "東京 駅" -2
@@ -35,7 +37,7 @@ COUNT`
 		}
 		// Even CREATE for an existing table must parse without checking the catalog.
 		var line string
-		for _, kind := range []string{"CREATE TABLE", "INSERT", "SELECT", "UPDATE", "DELETE"} {
+		for _, kind := range []string{"CREATE TABLE", "INSERT", "SELECT", "UPDATE", "DELETE", "DROP TABLE"} {
 			var reply struct {
 				Kind string
 				AST  struct{ Table string }
@@ -50,6 +52,7 @@ COUNT`
 			"ERR sql at line 1, column 11:", // FROM after the comma
 			"ERR sql at line 1, column 24:", // unclosed quote
 			"ERR sql at line 1, column 17:", // second DELETE
+			"ERR sql at line 1, column 24:", // negative LIMIT
 		} {
 			line, out, _ = strings.Cut(out, "\n")
 			if !strings.HasPrefix(line, prefix) {
@@ -59,6 +62,17 @@ COUNT`
 		if out != "測定\n場所:STRING\n値:INT\nOK\n測定 original\nOK\n0\n" {
 			t.Fatalf("%s: unexpected state after PARSE:\n%s", path, out)
 		}
+	}
+}
+
+func TestParseSelectClauses(t *testing.T) {
+	const input = `PARSE SELECT name FROM users WHERE age >= 18 ORDER BY name LIMIT 10;
+PARSE SELECT * FROM 測定 WHERE 場所 IS NOT NULL LIMIT 0;`
+	const want = `{"kind":"SELECT","ast":{"table":"users","columns":["name"],"where":{"column":"age","operator":">=","value":{"type":"INT","value":18}},"orderBy":[{"column":"name","direction":"ASC"}],"limit":10}}
+{"kind":"SELECT","ast":{"table":"測定","columns":["*"],"where":{"column":"場所","operator":"IS NOT NULL"},"limit":0}}
+`
+	if got := session(t, input); got != want {
+		t.Fatalf("got:\n%swant:\n%s", got, want)
 	}
 }
 
@@ -74,7 +88,7 @@ func TestParsePreservesFiles(t *testing.T) {
 	}
 	sessionAt(t, path, "SET t old\nSET t new")
 	before := read(path)
-	const input = "PARSE CREATE TABLE extra (v INT)\nPARSE DELETE FROM t\nPARSE SELECT * FROM\n"
+	const input = "PARSE CREATE TABLE extra (v INT)\nPARSE DELETE FROM t\nPARSE DROP TABLE t\nPARSE SELECT * FROM\n"
 	sessionAt(t, path, input)
 	if _, err := os.Stat(path + "-schema"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected no schema file, stat error = %v", err)

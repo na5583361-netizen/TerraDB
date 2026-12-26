@@ -49,6 +49,14 @@ func (p *parser) predicate(depth int) Condition {
 	}
 	p.comparisons++
 	column := p.name()
+	if p.accept("IS") {
+		op := "IS NULL"
+		if p.accept("NOT") {
+			op = "IS NOT NULL"
+		}
+		p.require("NULL")
+		return NullTest{column, op}
+	}
 	op := p.tok.Kind
 	switch op {
 	case "=", "!=", "<>", "<", "<=", ">", ">=":

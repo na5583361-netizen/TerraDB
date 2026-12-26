@@ -30,7 +30,8 @@ VALIDATE table value [value ...]
                 Use "quoted strings" with Go escapes, decimal int64, true or false
 LEX sql         List SQL tokens with line and column numbers
 PARSE sql       Show one SQL statement as a JSON syntax tree without executing it
-                CREATE TABLE, INSERT, SELECT, UPDATE or DELETE
+                CREATE TABLE, DROP TABLE, INSERT, SELECT, UPDATE or DELETE
+                SELECT supports WHERE, ORDER BY and LIMIT
 HELP            Show this help
 EXIT            End the session`
 
