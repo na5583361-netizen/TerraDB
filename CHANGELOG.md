@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Phase 4 — B+ tree index and range queries (v0.4.0)
+
+- Implemented an in-memory B+ tree using the Go standard library. Linked leaves support ordered scans. Inserts split full nodes and deletions redistribute or merge nodes, including root changes.
+- Added `RANGE start end` in both storage modes. It streams live key-value pairs in Go byte-string order, includes both bounds and returns `(empty)` for reversed or empty ranges. `KEYS` no longer needs a sort.
+- Switched startup and compaction to rebuilding the offset tree from validated v1 records. `GET` and `RANGE` share record validation. The Phase 2 and 3 file format and recovery protocol are unchanged.
+- Added invariant checks, randomized reference tests, compaction and restart tests, and [benchmarks](internal/bptree/benchmark_test.go) for linear scans, Go maps and B+ trees. See the [Japanese walkthrough](docs/learning/phase-04.md) for diagrams and measured results.
+
 ### Phase 3 — Compaction and storage statistics (v0.3.0)
 
 - Replaced the file-backed value map with an index of byte offsets. `GET` now reads the requested record, checks its CRC32 and verifies that the key matches. The Phase 2 file format remains unchanged.

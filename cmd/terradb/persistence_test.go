@@ -143,3 +143,38 @@ func TestOversizedInputPreservesStateAndResumes(t *testing.T) {
 		t.Fatalf("unexpected replies: %.200q", out.String())
 	}
 }
+
+func TestRangeSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "range.db")
+	input := "RANGE a z\nSET a old\nSET A first\nSET aa gone\nSET 猫 ねこ\n" +
+		"SET a two words  \nSET あ かな\nDELETE aa\nrAnGe\tA　あ  \n" +
+		"RANGE a a\nRANGE b z\nRANGE 猫 A\nRANGE a 猫\nCOUNT\n"
+	want := "(empty)\n" + strings.Repeat("OK\n", 7) +
+		"A first\na two words  \nあ かな\na two words  \n(empty)\n(empty)\n" +
+		"a two words  \nあ かな\n猫 ねこ\n4\n"
+	for _, mode := range []string{":memory:", path} {
+		if got := sessionAt(t, mode, input); got != want {
+			t.Fatalf("%s got %q, want %q", mode, got, want)
+		}
+	}
+	const rows = "A first\na two words  \nあ かな\n猫 ねこ\n"
+	if got := sessionAt(t, path, "COMPACT\nRANGE A 猫\n"); got != "OK\n"+rows {
+		t.Fatalf("after COMPACT: %q", got)
+	}
+	if got := sessionAt(t, path, "RANGE A 猫"); got != rows {
+		t.Fatalf("after restart: %q", got)
+	}
+}
+
+func TestRangeOutputFailureStopsSession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "output.db")
+	sessionAt(t, path, "SET a 1\nSET b 2\n")
+	// Write the banner and the first pair, then fail during RANGE.
+	err := start(path, strings.NewReader("RANGE a b\nDELETE a\n"), &failingWriter{writesLeft: 2})
+	if !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("range output error = %v", err)
+	}
+	if got := sessionAt(t, path, "GET a"); got != "1\n" {
+		t.Fatalf("processed a command after output failed: %q", got)
+	}
+}

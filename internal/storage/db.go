@@ -6,12 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
+	"github.com/na5583361-netizen/TerraDB/internal/bptree"
 	"github.com/na5583361-netizen/TerraDB/internal/kv"
 )
 
@@ -22,7 +21,7 @@ type DB struct {
 	lock   *os.File // stable across replacement of the data file
 	file   logFile
 
-	offsets map[string]int64
+	offsets bptree.Tree[int64]
 	size    int64 // next append offset
 	total   int64
 	before  int64
@@ -119,18 +118,23 @@ func (db *DB) rebuild() error {
 	if !info.Mode().IsRegular() {
 		return errors.New("expected a regular database file")
 	}
-	db.offsets = make(map[string]int64)
+	db.offsets = bptree.Tree[int64]{}
 	db.size = info.Size()
 	db.total = 0
 	return scan(db.file, db.size, func(offset int64, rec record) error {
-		if rec.op == opSet {
-			db.offsets[rec.key] = offset
-		} else {
-			delete(db.offsets, rec.key)
-		}
-		db.total++
+		db.apply(offset, rec)
 		return nil
 	})
+}
+
+// Replay and successful appends must interpret each record identically.
+func (db *DB) apply(offset int64, rec record) {
+	if rec.op == opSet {
+		db.offsets.Set(rec.key, offset)
+	} else {
+		db.offsets.Delete(rec.key)
+	}
+	db.total++
 }
 
 func writeAll(w io.Writer, buf []byte) error {
@@ -162,12 +166,10 @@ func (db *DB) persist(rec record) error {
 	}
 	if rec.op == opSet {
 		// The CLI key can be a substring of a line containing a large value.
-		db.offsets[strings.Clone(rec.key)] = db.size
-	} else {
-		delete(db.offsets, rec.key)
+		rec.key = strings.Clone(rec.key)
 	}
+	db.apply(db.size, rec)
 	db.size += int64(len(buf))
-	db.total++
 	return nil
 }
 
@@ -176,7 +178,8 @@ func (db *DB) Set(key, value string) error {
 		return db.writeErr
 	}
 	if db.file == nil {
-		db.memory.Set(key, value)
+		// The tree keeps the original key even when its value is replaced.
+		db.memory.Set(strings.Clone(key), value)
 		return nil
 	}
 	return db.persist(record{op: opSet, key: key, value: value})
@@ -205,41 +208,71 @@ func (db *DB) Get(key string) (string, bool, error) {
 		v, ok := db.memory.Get(key)
 		return v, ok, nil
 	}
-	offset, ok := db.offsets[key]
+	offset, ok := db.offsets.Get(key)
 	if !ok {
 		return "", false, nil
 	}
+	value, err := db.readValue(key, offset)
+	return value, err == nil, err
+}
+
+func (db *DB) readValue(key string, offset int64) (string, error) {
 	remaining := db.size - offset
 	rec, err := readRecord(io.NewSectionReader(db.file, offset, remaining), remaining)
 	if err != nil {
-		return "", false, fmt.Errorf("record at byte %d: %w", offset, err)
+		return "", fmt.Errorf("record at byte %d: %w", offset, err)
 	}
 	if rec.op != opSet || rec.key != key {
-		return "", false, fmt.Errorf("index mismatch at byte %d", offset)
+		return "", fmt.Errorf("index mismatch at byte %d", offset)
 	}
-	return rec.value, true, nil
+	return rec.value, nil
+}
+
+// Range visits live pairs in ascending Go string order, including both bounds.
+// A read or visitor error stops the scan. The visitor must not modify the DB.
+func (db *DB) Range(start, end string, visit func(key, value string) error) error {
+	if db.file == nil {
+		if db.writeErr != nil {
+			return db.writeErr
+		}
+		for key, value := range db.memory.Range(start, end) {
+			if err := visit(key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for key, offset := range db.offsets.Range(start, end) {
+		value, err := db.readValue(key, offset)
+		if err != nil {
+			return err
+		}
+		if err := visit(key, value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (db *DB) Exists(key string) bool {
 	if db.file == nil {
 		return db.memory.Exists(key)
 	}
-	_, ok := db.offsets[key]
-	return ok
+	return db.offsets.Exists(key)
 }
 
 func (db *DB) Keys() []string {
 	if db.file == nil {
 		return db.memory.Keys()
 	}
-	return slices.Sorted(maps.Keys(db.offsets))
+	return db.offsets.Keys()
 }
 
 func (db *DB) Count() int {
 	if db.file == nil {
 		return db.memory.Count()
 	}
-	return len(db.offsets)
+	return db.offsets.Count()
 }
 
 // Close releases the data file before the path lock, including on error.
