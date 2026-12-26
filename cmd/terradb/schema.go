@@ -32,7 +32,7 @@ func parseColumns(args string) ([]schema.Column, error) {
 	return columns, nil
 }
 
-// Only VALIDATE interprets literals. SET still treats quotes and escapes as data.
+// VALIDATE uses Go-style literals. SET still treats quotes and escapes as data.
 func parseValues(args string) ([]any, error) {
 	var values []any
 	for args != "" {
