@@ -40,3 +40,8 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Storage sidecars for paths without a .db extension
+*-terradb.lock
+*-compact.bak
+*-compact-*.tmp

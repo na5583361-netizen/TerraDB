@@ -9,12 +9,17 @@ import (
 	"testing/iotest"
 )
 
-const banner = "TerraDB v0.2.0\n"
+const banner = "TerraDB v0.3.0\n"
 
 func session(t *testing.T, input string) string {
 	t.Helper()
+	return sessionAt(t, ":memory:", input)
+}
+
+func sessionAt(t *testing.T, path, input string) string {
+	t.Helper()
 	var out bytes.Buffer
-	if err := start(":memory:", strings.NewReader(input), &out); err != nil {
+	if err := start(path, strings.NewReader(input), &out); err != nil {
 		t.Fatal(err)
 	}
 	reply, ok := strings.CutPrefix(out.String(), banner)
@@ -98,7 +103,7 @@ func TestInvalidCommands(t *testing.T) {
 	for _, line := range []string{
 		"unknown", "SET", "SET k", "SET k   ", "GET", "GET k x",
 		"DELETE", "DELETE k x", "EXISTS", "EXISTS k x", "KEYS k",
-		"COUNT k", "HELP k", "EXIT k",
+		"COUNT k", "STATS k", "COMPACT k", "HELP k", "EXIT k",
 	} {
 		t.Run(line, func(t *testing.T) {
 			got := session(t, "SET k original\n"+line+"\nGET k\nCOUNT\n")
@@ -113,10 +118,27 @@ func TestInvalidCommands(t *testing.T) {
 
 func TestHelp(t *testing.T) {
 	got := session(t, "help\n")
-	for _, usage := range []string{"SET key value", "GET key", "DELETE key", "EXISTS key", "KEYS", "COUNT", "HELP", "EXIT"} {
+	for _, usage := range []string{"SET key value", "GET key", "DELETE key", "EXISTS key", "KEYS", "COUNT", "STATS", "COMPACT", "HELP", "EXIT"} {
 		if !strings.Contains(got, usage) {
 			t.Errorf("missing %q in help output", usage)
 		}
+	}
+}
+
+func TestInMemoryStatsAndCompact(t *testing.T) {
+	got := session(t, "SET k v\ncompact\nSTATS\nGET k\n")
+	want := `OK
+ERR COMPACT requires a database file
+Active keys: 1
+Total records: 0
+File size (bytes): 0
+Obsolete records: 0
+Before compaction (bytes): 0
+After compaction (bytes): 0
+v
+`
+	if got != want {
+		t.Fatalf("got:\n%swant:\n%s", got, want)
 	}
 }
 

@@ -30,14 +30,17 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: go build ./...
-      - name: Verify CLI persistence across three processes
+      - name: Verify CLI persistence and compaction across three processes
         shell: bash
         run: |
           dir=$(mktemp -d)
           db="$dir/terradb.db"
-          first=$(printf '%s\n' 'SET message old' 'SET message Hello TerraDB' 'EXIT' | go run ./cmd/terradb -db "$db")
-          [[ "$first" == *$'\nOK\nOK' ]]
-          second=$(printf '%s\n' 'GET message' 'DELETE message' | go run ./cmd/terradb -db "$db")
-          [[ "$second" == *$'\nHello TerraDB\nOK' ]]
-          third=$(printf '%s\n' 'GET message' 'COUNT' | go run ./cmd/terradb -db "$db")
-          [[ "$third" == *$'\nNOT FOUND\n0' ]]
+          first=$(printf '%s\n' 'SET message old' 'SET message Hello TerraDB' 'SET extra temp' 'EXIT' | go run ./cmd/terradb -db "$db")
+          [[ "$first" == *$'\nOK\nOK\nOK' ]]
+          before=$(wc -c < "$db")
+          second=$(printf '%s\n' 'GET message' 'DELETE extra' 'COMPACT' | go run ./cmd/terradb -db "$db")
+          [[ "$second" == *$'\nHello TerraDB\nOK\nOK' ]]
+          after=$(wc -c < "$db")
+          (( after < before ))
+          third=$(printf '%s\n' 'GET message' 'GET extra' 'COUNT' | go run ./cmd/terradb -db "$db")
+          [[ "$third" == *$'\nHello TerraDB\nNOT FOUND\n1' ]]

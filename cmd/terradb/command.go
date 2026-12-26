@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
@@ -14,6 +16,8 @@ DELETE key      Remove a key
 EXISTS key      Check whether a key exists
 KEYS            List keys in sorted order
 COUNT           Count keys
+STATS           Show key, record and file statistics
+COMPACT         Rewrite the database file with only current values
 HELP            Show this help
 EXIT            End the session`
 
@@ -37,6 +41,9 @@ func execute(db *storage.DB, line string) (reply string, exit bool, err error) {
 			return "ERR usage: SET key value", false, nil
 		}
 		if err := db.Set(key, value); err != nil {
+			if errors.Is(err, storage.ErrInvalidRecord) {
+				return "ERR " + err.Error(), false, nil
+			}
 			return "", false, err
 		}
 		return "OK", false, nil
@@ -44,7 +51,11 @@ func execute(db *storage.DB, line string) (reply string, exit bool, err error) {
 		if key == "" || value != "" {
 			return "ERR usage: GET key", false, nil
 		}
-		if v, ok := db.Get(key); ok {
+		v, ok, err := db.Get(key)
+		if err != nil {
+			return "", false, err
+		}
+		if ok {
 			return v, false, nil
 		}
 		return "NOT FOUND", false, nil
@@ -79,6 +90,26 @@ func execute(db *storage.DB, line string) (reply string, exit bool, err error) {
 			return "ERR usage: COUNT", false, nil
 		}
 		return strconv.Itoa(db.Count()), false, nil
+	case "STATS":
+		if args != "" {
+			return "ERR usage: STATS", false, nil
+		}
+		stats, err := db.Stats()
+		if err != nil {
+			return "", false, err
+		}
+		return formatStats(stats), false, nil
+	case "COMPACT":
+		if args != "" {
+			return "ERR usage: COMPACT", false, nil
+		}
+		if err := db.Compact(); err != nil {
+			if errors.Is(err, storage.ErrInMemory) {
+				return "ERR COMPACT requires a database file", false, nil
+			}
+			return "", false, err
+		}
+		return "OK", false, nil
 	case "HELP":
 		if args != "" {
 			return "ERR usage: HELP", false, nil
@@ -92,4 +123,14 @@ func execute(db *storage.DB, line string) (reply string, exit bool, err error) {
 	default:
 		return "ERR unknown command. Try HELP", false, nil
 	}
+}
+
+func formatStats(s storage.Stats) string {
+	return fmt.Sprintf(`Active keys: %d
+Total records: %d
+File size (bytes): %d
+Obsolete records: %d
+Before compaction (bytes): %d
+After compaction (bytes): %d`,
+		s.ActiveKeys, s.TotalRecords, s.FileSize, s.ObsoleteRecords, s.BeforeBytes, s.AfterBytes)
 }

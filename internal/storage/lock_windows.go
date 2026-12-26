@@ -15,3 +15,7 @@ func lockFile(f *os.File) error {
 	}
 	return nil
 }
+
+// Windows has no portable equivalent of fsync on a parent directory.
+// File contents are synced before os.Rename uses MoveFileEx with replacement.
+func syncParent(string) error { return nil }

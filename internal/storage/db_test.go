@@ -55,7 +55,7 @@ func TestAppendAndReplay(t *testing.T) {
 	checkFile(t, path, updated)
 
 	withDB(t, path, func(db *DB) {
-		if got, ok := db.Get("k"); !ok || got != "x" || db.Count() != 1 {
+		if got, ok, err := db.Get("k"); err != nil || !ok || got != "x" || db.Count() != 1 {
 			t.Fatalf("latest value not restored: %q, %t", got, ok)
 		}
 		if deleted, err := db.Delete("k"); !deleted || err != nil {
@@ -81,7 +81,7 @@ func TestAppendAndReplay(t *testing.T) {
 	})
 	checkFile(t, path, updated+goldenDelete+goldenSet)
 	withDB(t, path, func(db *DB) {
-		if got, ok := db.Get("k"); !ok || got != "v" {
+		if got, ok, err := db.Get("k"); err != nil || !ok || got != "v" {
 			t.Fatalf("key reinserted after deletion = %q, %t", got, ok)
 		}
 	})
@@ -102,7 +102,7 @@ func TestReplayStrings(t *testing.T) {
 			t.Fatalf("restored keys = %q, count = %d", got, db.Count())
 		}
 		for key, want := range values {
-			if got, ok := db.Get(key); !ok || got != want || !db.Exists(key) {
+			if got, ok, err := db.Get(key); err != nil || !ok || got != want || !db.Exists(key) {
 				t.Errorf("failed to restore key %q", key)
 			}
 		}
@@ -168,7 +168,7 @@ func TestInvalidSetLeavesDBWritable(t *testing.T) {
 				t.Fatalf("invalid Set error = %v, want ErrInvalidRecord", err)
 			}
 		}
-		if got, ok := db.Get("k"); !ok || got != "v" || db.Count() != 1 {
+		if got, ok, err := db.Get("k"); err != nil || !ok || got != "v" || db.Count() != 1 {
 			t.Fatal("invalid Set changed the in-memory index")
 		}
 		if deleted, err := db.Delete("k"); !deleted || err != nil {
