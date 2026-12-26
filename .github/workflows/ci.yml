@@ -44,3 +44,14 @@ jobs:
           (( after < before ))
           third=$(printf '%s\n' 'GET message' 'GET extra' 'COUNT' 'RANGE extra message' | go run ./cmd/terradb -db "$db")
           [[ "$third" == *$'\nHello TerraDB\nNOT FOUND\n1\nmessage Hello TerraDB' ]]
+      - name: Verify schemas and user keys across restarts
+        shell: bash
+        run: |
+          dir=$(mktemp -d)
+          db="$dir/tables.db"
+          first=$(printf '%s\n' 'SET readings old' 'DEFINE readings site:STRING temp:INT active:BOOL' 'COUNT' | go run ./cmd/terradb -db "$db")
+          [[ "$first" == *$'\nOK\nOK\n1' ]]
+          second=$(printf '%s\n' 'VALIDATE readings "city hall" "20" true' 'COMPACT' 'TABLES' | go run ./cmd/terradb -db "$db")
+          [[ "$second" == *$'\nERR schema: column "temp" expects INT\nOK\nreadings' ]]
+          third=$(printf '%s\n' 'DESCRIBE readings' 'VALIDATE readings "city hall" 20 true' 'GET readings' | go run ./cmd/terradb -db "$db")
+          [[ "$third" == *$'\nsite:STRING\ntemp:INT\nactive:BOOL\nOK\nold' ]]

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Phase 5 — Table schemas and row validation (v0.5.0)
+
+- Added `DEFINE`, `TABLES`, `DESCRIBE` and `VALIDATE` in file and memory modes. Tables retain column order and support UTF-8 strings, signed 64-bit integers and booleans. Validation checks a complete row without storing it or coercing values.
+- Added an independent, versioned `PATH-schema` snapshot with a whole-file CRC32. A successful definition replaces the verified snapshot under the existing path lock. Keep this file with the database when moving or backing it up. Existing v1 logs, user keys, ranges, statistics and compaction remain independent of table metadata.
+- Added tests for invalid input, exact file bytes, corruption, failed writes, interrupted replacement and restarts. CI now exercises the new commands across processes on Linux and Windows. See the [Japanese walkthrough](docs/learning/phase-05.md) and [handoff](docs/phase-05-handoff.md).
+
 ### Phase 4 — B+ tree index and range queries (v0.4.0)
 
 - Implemented an in-memory B+ tree using the Go standard library. Linked leaves support ordered scans. Inserts split full nodes and deletions redistribute or merge nodes, including root changes.

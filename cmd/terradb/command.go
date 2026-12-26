@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/na5583361-netizen/TerraDB/internal/schema"
 	"github.com/na5583361-netizen/TerraDB/internal/storage"
 )
 
@@ -20,6 +21,13 @@ RANGE start end List key value pairs in byte order, both bounds inclusive
 COUNT           Count keys
 STATS           Show key, record and file statistics
 COMPACT         Rewrite the database file with only current values
+DEFINE table name:TYPE [name:TYPE ...]
+                Register a new table (STRING, INT, BOOL)
+TABLES          List tables in sorted order
+DESCRIBE table  List columns in declaration order
+VALIDATE table value [value ...]
+                Check a row without storing it
+                Use "quoted strings" with Go escapes, decimal int64, true or false
 HELP            Show this help
 EXIT            End the session`
 
@@ -38,6 +46,15 @@ func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) 
 	reply := func(text string) (bool, error) {
 		_, err := fmt.Fprintln(out, text)
 		return false, err
+	}
+	schemaReply := func(text string, err error) (bool, error) {
+		if errors.Is(err, schema.ErrInvalid) {
+			return reply("ERR " + err.Error())
+		}
+		if err != nil {
+			return false, err
+		}
+		return reply(text)
 	}
 	command, args := cutWord(line)
 	key, value := cutWord(args)
@@ -135,6 +152,46 @@ func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) 
 			return false, err
 		}
 		return reply("OK")
+	case "DEFINE":
+		if key == "" || value == "" {
+			return reply("ERR usage: DEFINE table name:TYPE [name:TYPE ...]")
+		}
+		cols, err := parseColumns(value)
+		if err != nil {
+			return reply("ERR " + err.Error())
+		}
+		return schemaReply("OK", db.DefineTable(schema.Table{Name: key, Columns: cols}))
+	case "TABLES":
+		if args != "" {
+			return reply("ERR usage: TABLES")
+		}
+		names := db.Tables()
+		if len(names) == 0 {
+			return reply("(empty)")
+		}
+		return reply(strings.Join(names, "\n"))
+	case "DESCRIBE":
+		if key == "" || value != "" {
+			return reply("ERR usage: DESCRIBE table")
+		}
+		table, err := db.DescribeTable(key)
+		if err != nil {
+			return schemaReply("", err)
+		}
+		lines := make([]string, len(table.Columns))
+		for i, col := range table.Columns {
+			lines[i] = col.Name + ":" + string(col.Type)
+		}
+		return reply(strings.Join(lines, "\n"))
+	case "VALIDATE":
+		if key == "" || value == "" {
+			return reply("ERR usage: VALIDATE table value [value ...]")
+		}
+		values, err := parseValues(value)
+		if err != nil {
+			return reply("ERR " + err.Error())
+		}
+		return schemaReply("OK", db.ValidateRow(key, values))
 	case "HELP":
 		if args != "" {
 			return reply("ERR usage: HELP")

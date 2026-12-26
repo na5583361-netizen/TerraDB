@@ -12,7 +12,9 @@ func (db *DB) recoverAndOpen() error {
 	backup := db.path + backupSuffix
 	old, err := os.Lstat(backup)
 	if errors.Is(err, os.ErrNotExist) {
-		return db.openData(true)
+		// A catalog without a log may mean the primary was lost. Do not
+		// silently attach those tables to a newly created empty database.
+		return db.openData(db.catalog.Len() == 0)
 	}
 	if err != nil {
 		return err

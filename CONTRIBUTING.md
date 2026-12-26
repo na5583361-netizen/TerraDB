@@ -1,6 +1,6 @@
 # TerraDB 開発ガイド
 
-新しいチャットで作業を引き継ぐときは、`git status --short --branch` と `git log -1 --oneline` で現在地を確かめます。[開発規約](AGENTS.md)と [Phase 4 の引き継ぎ](docs/phase-04-handoff.md)を読み、手元のブランチに対象の実装が含まれているか確認してください。
+新しいチャットで作業を引き継ぐときは、`git status --short --branch` と `git log -1 --oneline` で現在地を確かめます。[開発規約](AGENTS.md)と [Phase 5 の引き継ぎ](docs/phase-05-handoff.md)を読み、手元のブランチに対象の実装が含まれているか確認してください。
 
 ## 開発を始める
 
@@ -11,7 +11,7 @@ go version
 go run ./cmd/terradb -db :memory:
 ```
 
-`TerraDB v0.4.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`RANGE message message`、`EXIT` を順に入力します。`OK`、`Hello TerraDB`、`message Hello TerraDB` が返り、終了することを確認します。`-db :memory:` では終了時にデータが消え、`COMPACT` は使えません。
+`TerraDB v0.5.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`RANGE message message`、`EXIT` を順に入力します。`OK`、`Hello TerraDB`、`message Hello TerraDB` が返り、終了することを確認します。`-db :memory:` では終了時にデータが消え、`COMPACT` は使えません。
 
 ファイルを使う検証では、ハードリンクが使えるローカルディレクトリに未使用のパスを用意します。[Phase 3 の実験](docs/learning/phase-03.md)に従い、`COMPACT` の前後で `STATS` と全キーの値を確認し、同じパスを再度開いて削除済みキーが復活しないことを確かめます。Go テストでは `t.TempDir()` を使います。
 
@@ -34,9 +34,9 @@ go run ./cmd/terradb -db :memory:
 
 `gofmt -l .` にファイル名が表示されたら、自分が変更したファイルを `gofmt -w cmd/terradb/main.go` のように指定して整形し、再確認します。テストをキャッシュなしで詳しく見るには `go test -count=1 -v ./...` を実行します。
 
-[GitHub Actions](.github/workflows/ci.yml) は push とプルリクエストを契機に Go 1.26 系で Linux と Windows の検証を行います。CLI は同じデータファイルを使って 3 回起動し、コンパクションによる縮小と、整理前後・再起動後の検索結果を確認します。[Phase 4 の学習資料](docs/learning/phase-04.md)に索引の検証方法とベンチマークの再現手順があります。
+[GitHub Actions](.github/workflows/ci.yml) は push とプルリクエストを契機に Go 1.26 系で Linux と Windows の検証を行います。CLI を 3 回ずつ起動して、整理前後・再起動後の範囲検索とファイルの縮小、テーブル定義の復元・行の検証をそれぞれ確かめます。[Phase 5 の学習資料](docs/learning/phase-05.md)でスキーマと型検証を試せます。[Phase 4 の学習資料](docs/learning/phase-04.md)に索引の検証方法とベンチマークの再現手順があります。
 
-ストレージを変更する場合は[保存形式の仕様](docs/storage-format.md)とテストの固定バイト列を照合し、従来のファイルの扱いを明記します。置換に関わる変更では、途中失敗時も元のデータを取り出せることを確認します。調査中は DB と退避ファイルを保全し、実データを障害テストに使わないでください。
+ストレージを変更する場合は[保存形式の仕様](docs/storage-format.md)とテストの固定バイト列を照合し、従来のファイルの扱いを明記します。置換に関わる変更では、途中失敗時も元のデータを取り出せることを確認します。調査中は DB と退避ファイルを保全し、実データを障害テストに使わないでください。スキーマ登録済みの DB は、閉じてから本体と `-schema` を一緒に保全します。
 
 ## レビューを依頼する
 
