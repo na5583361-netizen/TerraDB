@@ -1,13 +1,17 @@
 # TerraDB の設計
 
-**Phase 5（v0.5.0）** の永続モードでは、Key-Value の本体を[保存形式 v1](storage-format.md) に保ち、テーブル定義を独立したファイルに保存する。メモリ上の B+ 木のリーフに、有効なキーと最新の `SET` の開始位置を保持する。すべての処理は 1 セッション内で順番に実行する。
+**Phase 6（v0.6.0）** では、SQL をトークンに分け、1 文の抽象構文木（AST）を構築する。SQL 解析はファイルや登録済みテーブルに依存しない。永続モードでは、Key-Value の本体を[保存形式 v1](storage-format.md) に保ち、テーブル定義を独立したファイルに保存する。メモリ上の B+ 木のリーフに、有効なキーと最新の `SET` の開始位置を保持する。すべての処理は 1 セッション内で順番に実行する。
 
 ## 処理の分担
 
 ```mermaid
 flowchart LR
     user["標準入力"] --> cli["cmd/terradb"]
-    cli --> db["storage.DB"]
+    cli -->|LEX と PARSE| lex["sql.Lexer"]
+    lex -->|LEX| tokens["位置とトークンを表示"]
+    lex -->|PARSE| parser["再帰下降パーサー"]
+    parser --> ast["AST を JSON で表示"]
+    cli -->|既存のデータ操作| db["storage.DB"]
     db -->|テーブルの登録・参照・行検証| catalog["schema.Catalog"]
     db -->|永続モードで DEFINE 成功時に置換| snapshot[("PATH-schema")]
     snapshot -->|起動時に検証して復元| catalog
@@ -23,6 +27,9 @@ flowchart LR
 | 入口 | 担当する処理 |
 | --- | --- |
 | [main.go](../cmd/terradb/main.go) と [command.go](../cmd/terradb/command.go) | 起動オプション、入力上限、コマンド解析、応答。通常終了時もエラー時も DB を閉じる。 |
+| [cmd/terradb/sql.go](../cmd/terradb/sql.go) | SQL 入力の受け渡し、トークンと AST の表示。DB を引数に取らない。 |
+| [sql/lexer.go](../internal/sql/lexer.go) | UTF-8 の字句解析と位置計算。 |
+| [sql/parser.go](../internal/sql/parser.go)、[condition.go](../internal/sql/condition.go)、[ast.go](../internal/sql/ast.go) | 文の種類、リスト、リテラル、条件式の解析と AST の表現。 |
 | [cmd/terradb/schema.go](../cmd/terradb/schema.go) | 列の指定と行の値を区切り、入力から型付きの値を得る。 |
 | [schema/schema.go](../internal/schema/schema.go) | 名前・型の制約、定義の登録・参照と行の検証。ファイルや CLI に依存しない。 |
 | [storage/schema.go](../internal/storage/schema.go) と [schema_format.go](../internal/storage/schema_format.go) | 定義の保存・復元、チェックサムと書き込み結果の検証。 |
@@ -32,6 +39,49 @@ flowchart LR
 | [storage/compact.go](../internal/storage/compact.go) と [recovery.go](../internal/storage/recovery.go) | 残すレコードの選択、置換前後の検証、置換中断時の復旧。 |
 | [storage/stats.go](../internal/storage/stats.go) | 件数、実ファイル長、直近のコンパクションの前後サイズ。 |
 | [kv/store.go](../internal/kv/store.go) | `-db :memory:` 用。`kv.Store` は `bptree.Tree[string]` の別名で、リーフに値を格納する。終了すると内容を失う。 |
+
+## SQL の解析と AST
+
+既存の `DELETE key` と SQL の `DELETE FROM 表` は先頭の語が同じである。CLI で SQL を扱うときは `LEX` または `PARSE` で明示する。`cutWord` がコマンド名と直後の区切り空白を取り除き、SQL 本文を渡す。引用符の中の空白を壊さないよう、SQL 本文は空白で分割しない。ファイルモードの起動時には従来どおり DB を開く。解析だけを試す場合は `-db :memory:` で起動できる。
+
+### 受け付ける文法
+
+以下では角括弧が省略可能な部分、波括弧が 0 回以上の繰り返し、縦棒が選択肢を表す。引用符は文法を示すための記号。`name` は表名または列名、`literal` は値を表す。
+
+```text
+statement   = (create | insert | select | update | delete) [";"] EOF
+create      = "CREATE" "TABLE" name "(" column {"," column} ")"
+column      = name ("STRING" | "INT" | "BOOL")
+insert      = "INSERT" "INTO" name ["(" names ")"] "VALUES" "(" literal {"," literal} ")"
+select      = "SELECT" ("*" | names) "FROM" name [where]
+names       = name {"," name}
+update      = "UPDATE" name "SET" assignment {"," assignment} [where]
+assignment  = name "=" literal
+delete      = "DELETE" "FROM" name [where]
+where       = "WHERE" disjunction
+disjunction = conjunction {"OR" conjunction}
+conjunction = predicate {"AND" predicate}
+predicate   = "(" disjunction ")" | name operator literal
+operator    = "=" | "!=" | "<>" | "<" | "<=" | ">" | ">="
+literal     = string | integer | "TRUE" | "FALSE"
+```
+
+- **識別子**　[Phase 5 の名前の規則](#テーブル定義と行の型検証)を `schema.ValidName` で共有する。上のキーワードと `NULL` は予約語で、ASCII 英字の大小を区別しない。予約語と同じ名前は `"select"` のように二重引用符で囲める。囲んでも空白、引用符、先頭の数字などは名前に使えない。識別子と文字列の大小と Unicode 表現は保つ。
+- **値**　`'O''Brien'` は `O'Brien`、`''` は空文字列。バックスラッシュは通常の文字である。整数は直前に任意の `+` または `-` を持つ ASCII 十進数字列。先頭の 0 を許し、範囲は `int64`。`'22'`、`22`、`TRUE` はそれぞれ `string`、`int64`、`bool` になり、`Literal` に型と値を保持する。`VALIDATE` の入力形式は変更しない。
+- **対応範囲**　1 文につき 1 表、`INSERT` は 1 行。`NULL` 値、実数、算術式、列同士の比較、コメント、別名、結合、サブクエリ、集計、並べ替え、複数文は扱わない。`WHERE` は省略できる。条件なしの更新や削除を実行する際の扱いは Phase 7 で決める。
+
+### 字句解析と構文解析の分担
+
+1. `Lexer.Next` は Unicode 空白を読み飛ばし、種類・原文・開始位置を持つ `Token` を返す。`>=` などの複合演算子と、引用符内の区切り文字を 1 トークンにまとめる。位置は SQL 本文の先頭から 0 始まりのバイト数と、1 始まりの行・桁（Unicode コードポイント単位）。LF で改行し、タブも結合記号も 1 桁に数える。Go の API は複数行も読める。CLI では 1 行ごとに解析する。
+2. `Parse` は 1 トークンだけ先読みし、先頭のキーワードから文の規則を選ぶ。`accept` は一致した場合だけ進み、`require` は不一致をエラーにする。`WHERE` は再帰下降で読み、比較、`AND`、`OR` の順に強く結合する。同順位の演算子は左結合で、括弧の中では `disjunction` から読み直す。入力を戻す必要がない。
+3. `Statement` の具体型は `CreateTable`、`Insert`、`Select`、`Update`、`Delete`。列、値、代入はスライスで入力順を保つ。`Select.Columns` が `["*"]` のときは全列、`Insert.Columns` が `nil` のときは列指定なしを表す。`Where` は省略時に `nil`、指定時に `Comparison` または左右の子を持つ `Logical` となる。JSON は CLI での表示用であり、AST はファイルに保存しない。
+4. `Parse` は省略可能なセミコロンの後に `EOF` を確認する。余分な入力や不正な UTF-8 があれば、最初の `*sql.Error` だけを返して AST を破棄する。CLI は `ERR` を表示して次の行を待ち、出力先の障害では従来どおり終了する。
+
+### 入力の上限と実行との境界
+
+各リストの長さはスキーマの列数上限と同じ 1〜256 項目。`WHERE` の括弧の入れ子は 32 階層、比較は 256 個までとし、再帰呼び出しと括弧のない長い論理式の木の深さをそれぞれ制限する。解析時間は入力長に対して線形で、パーサーはトークン列全体を保持しない。`LEX` は字句エラー時の途中出力を避けるため表示前に列全体を保持する。記号だけの長い入力でも領域を制限できるよう、`EOF` を除き 20,000 トークンまでとする。CLI 全体の 1 行 17 MiB の上限も変わらない。
+
+構文が正しければ、未登録の表や列、重複した列名、指定列と値の個数の不一致、登録済みの型との不一致があっても AST を返す。例えば `INSERT INTO t (a, b) VALUES (1)` の 2 列と 1 値はそのまま残る。名前解決、意味の検証、条件の評価と行の読み書きは Phase 7 の範囲とする。Phase 5 の `DEFINE` と `VALIDATE` は引き続き定義と行を検証する。
 
 ## テーブル定義と行の型検証
 
@@ -47,7 +97,7 @@ flowchart LR
 | `INT` | 任意の符号と ASCII の十進数字。先頭の 0 を許す。範囲は −9,223,372,036,854,775,808〜9,223,372,036,854,775,807 | `int64`。OS によらず同じ範囲 |
 | `BOOL` | `true` または `false` | `bool` |
 
-`VALIDATE` は表の存在、列数、各位置の型を確認する。省略・余分な値・NULL・暗黙変換を許さず、行自体は保存しない。既存の `SET` は引用符を含む値を従来どおり文字列として扱う。SQL 解析と実行はそれぞれ Phase 6・7 の範囲である。
+`VALIDATE` は表の存在、列数、各位置の型を確認する。省略・余分な値・NULL・暗黙変換を許さず、行自体は保存しない。既存の `SET` は引用符を含む値を従来どおり文字列として扱う。SQL リテラルの表記は上記の字句規則に従う。
 
 ### 定義を公開する順序
 
@@ -109,4 +159,4 @@ flowchart TD
 
 整理中は新しいファイルの空き領域、検証中の索引やレコードのメモリが必要になる。旧データに対するハードリンクはその内容を複製しない。整理後もバックアップや記憶装置からの完全な消去は保証しない。
 
-[Phase 5 の学習資料](learning/phase-05.md) · [Phase 5 の検証結果と引き継ぎ](phase-05-handoff.md) · [ロードマップ](roadmap.md)
+[Phase 6 の学習資料](learning/phase-06.md) · [Phase 6 の検証結果と引き継ぎ](phase-06-handoff.md) · [ロードマップ](roadmap.md)

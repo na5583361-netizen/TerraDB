@@ -2,15 +2,45 @@
 
 [日本語](README.ja.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
 
-TerraDB is a string key-value database built from scratch with the Go standard library. **Phase 5 (v0.5.0)** adds table definitions and strict row validation. It keeps the [B+ tree](internal/bptree/tree.go), range queries and v1 key-value files from Phase 4.
+TerraDB is a string key-value database built from scratch with the Go standard library. **Phase 6 (v0.6.0)** adds a SQL lexer, parser and abstract syntax tree (AST). SQL execution is planned for Phase 7. The existing key-value commands, B+ tree, table schemas and file formats are unchanged.
 
-## Define a table and check a row
+## Inspect SQL without executing it
 
 With Go 1.26.0 or later on Linux or Windows, start a temporary session from the repository root.
 
 ```sh
 go run ./cmd/terradb -db :memory:
 ```
+
+```text
+LEX SeLeCt * FROM readings;
+PARSE SELECT * FROM readings;
+PARSE SELECT site, FROM readings;
+PARSE CREATE TABLE readings (site STRING, temp INT, active BOOL);
+PARSE INSERT INTO readings VALUES ('King''s Cross', -2, TRUE);
+PARSE UPDATE readings SET active = FALSE WHERE temp < 0;
+PARSE DELETE FROM readings WHERE active = FALSE;
+TABLES
+COUNT
+EXIT
+```
+
+`LEX` prints the line, column, token kind and original spelling through `EOF`. `PARSE` returns a single line of JSON. The two `SELECT` inputs show how a trailing comma changes the result.
+
+```text
+{"kind":"SELECT","ast":{"table":"readings","columns":["*"]}}
+ERR sql at line 1, column 14: expected identifier, got FROM
+```
+
+The session continues after the error. `TABLES` returns `(empty)` and `COUNT` returns `0`. `LEX` and `PARSE` work without consulting the catalog or storing data. Keep the `PARSE` prefix when trying SQL. Plain `DELETE key` still deletes a key.
+
+- Use one statement per line with one optional trailing `;`. Keywords ignore ASCII case. Names follow the schema rules below. Double quotes allow a reserved name such as `"from"`. Single quotes delimit SQL strings and `''` escapes a quote. Integers are signed decimal `int64` values. Booleans are `TRUE` and `FALSE`.
+- `WHERE` supports comparisons between a column and a literal using `=`, `!=`, `<>`, `<`, `<=`, `>` or `>=`. Parentheses group conditions. `AND` binds more tightly than `OR`. Lists have up to 256 items. Conditions allow 256 comparisons and 32 nested parentheses. `LEX` displays up to 20,000 tokens plus `EOF`.
+- [Grammar and limits](docs/architecture.md#sql-の解析と-ast) · [Japanese walkthrough](docs/learning/phase-06.md). The parser accepts unknown tables and columns. Joins, subqueries, comments, `NULL` values and multiple statements are unsupported.
+
+## Define a table and check a row
+
+In a new temporary session, enter the following commands.
 
 ```text
 DEFINE readings site:STRING temp:INT active:BOOL
@@ -35,7 +65,7 @@ Choose an unused filename on a local file system that supports hard links.
 go run ./cmd/terradb -db sensors.db
 ```
 
-After `TerraDB v0.5.0` appears, enter these commands to check a range and compare the file before and after compaction.
+After `TerraDB v0.6.0` appears, enter these commands to check a range and compare the file before and after compaction.
 
 ```text
 SET sensor:1 23.5 C
@@ -83,6 +113,8 @@ The replies are `24.0 C`, `NOT FOUND` and `sensor:1 24.0 C`.
 | `TABLES` | One table name per line in Go string order, or `(empty)` |
 | `DESCRIBE table` | One `name:TYPE` per line in declaration order |
 | `VALIDATE table value [value ...]` | `OK` for a matching row, otherwise `ERR`. Does not store rows |
+| `LEX sql` | SQL tokens with one-based line and column numbers |
+| `PARSE sql` | JSON syntax tree for a single statement, or a position and error message |
 | `HELP` | Command reference |
 | `EXIT` | Ends the session, as does end of input (EOF) |
 
@@ -95,7 +127,7 @@ Sizes are in bytes. The two compaction sizes reset to zero on restart. In memory
 ## How storage works
 
 - **Writes and reads.** The [storage layer](internal/storage/db.go) appends each change and waits for `File.Sync` before updating the index and returning `OK`. A deletion appends a marker. For a live key, `GET` reads and validates the record at the indexed byte offset. `RANGE` finds the lower bound once, then follows linked leaves and performs the same record checks for each match. `KEYS` follows those links without sorting or reading values.
-- **Restart.** TerraDB validates the file and rebuilds the index in record order, checking each record's CRC32. It leaves an existing empty, damaged or incompatible file unchanged if validation fails. [File format v1](docs/storage-format.md) is shared with Phases 2–4. The tree is rebuilt on open and never written to the file.
+- **Restart.** TerraDB validates the file and rebuilds the index in record order, checking each record's CRC32. It leaves an existing empty, damaged or incompatible file unchanged if validation fails. [File format v1](docs/storage-format.md) is shared with Phases 2–5. The tree is rebuilt on open and never written to the file.
 - **Compaction.** TerraDB scans the source in file order, copies only the latest `SET` for each live key into a temporary file in the same directory, then syncs and verifies it before replacing the original. The index switches to the new record locations.
 
 ## Limits and data safety
@@ -107,11 +139,11 @@ Sizes are in bytes. The two compaction sizes reset to zero on restart. In memory
 
 ## Development
 
-Start with [AGENTS.md](AGENTS.md), the [design](docs/architecture.md) and the [Phase 5 handoff](docs/phase-05-handoff.md). The [Japanese walkthrough](docs/learning/phase-05.md) traces row validation, storage and recovery. The [Phase 4 walkthrough](docs/learning/phase-04.md) explains the B+ tree and benchmarks.
+Start with [AGENTS.md](AGENTS.md), the [design](docs/architecture.md) and the [Phase 6 handoff](docs/phase-06-handoff.md). The [Japanese walkthrough](docs/learning/phase-05.md) traces row validation, storage and recovery. The [Phase 4 walkthrough](docs/learning/phase-04.md) explains the B+ tree and benchmarks.
 
-Run `go test ./...` for schema, tree, storage, CLI and failure tests. [CI](.github/workflows/ci.yml) checks Linux and Windows, including separate CLI processes for restarts, range queries, compaction and schema validation.
+Run `go test ./...` for SQL, schema, tree, storage, CLI and failure tests. [CI](.github/workflows/ci.yml) checks Linux and Windows, including separate CLI processes for restarts, range queries, compaction, schema validation and SQL inspection.
 
-The [roadmap](docs/roadmap.md) schedules SQL parsing for Phase 6 and SQL execution for Phase 7. A potential future use is metadata management for TerraDrive, a separate cloud storage project.
+See the [roadmap](docs/roadmap.md) for the remaining phases. A potential future use is metadata management for TerraDrive, a separate cloud storage project.
 
 [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 

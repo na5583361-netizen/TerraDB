@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Phase 6 — SQL lexer, parser and abstract syntax trees (v0.6.0)
+
+- Added `LEX` for token positions and original spelling, and `PARSE` for a single JSON syntax tree. The parser handles `CREATE TABLE`, `INSERT`, `SELECT`, `UPDATE` and `DELETE`, with typed literals, comparisons, parentheses and `AND` / `OR` precedence. SQL execution is planned for Phase 7.
+- Report the first lexical or syntax error with its line and Unicode column. Reject trailing statements, invalid UTF-8 and out-of-range integers. Neither command accesses the catalog or changes keys, schema snapshots or v1 files.
+- Added syntax tree, boundary, fuzz and CLI tests. CI exercises SQL inspection on Linux and Windows. See the [grammar](docs/architecture.md#sql-の解析と-ast), [Japanese walkthrough](docs/learning/phase-06.md) and [verification notes](docs/phase-06-handoff.md).
+
 ### Phase 5 — Table schemas and row validation (v0.5.0)
 
 - Added `DEFINE`, `TABLES`, `DESCRIBE` and `VALIDATE` in file and memory modes. Tables retain column order and support UTF-8 strings, signed 64-bit integers and booleans. Validation checks a complete row without storing it or coercing values.
