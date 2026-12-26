@@ -1,4 +1,4 @@
-// Package storage combines a session's in-memory index with an optional append-only file.
+// Package storage combines a key-to-offset index with an optional append-only file.
 package storage
 
 import (
@@ -6,83 +6,143 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/na5583361-netizen/TerraDB/internal/kv"
 )
 
 // DB is for sequential use. Its zero value is an in-memory database.
 type DB struct {
-	index kv.Store
-	file  logFile
+	memory kv.Store // only used in memory mode
+	path   string
+	lock   *os.File // stable across replacement of the data file
+	file   logFile
+
+	offsets map[string]int64
+	size    int64 // next append offset
+	total   int64
+	before  int64
+	after   int64
+
 	// After a failed write or sync, the tail may be incomplete. Never append past it.
 	writeErr error
 }
 
 type logFile interface {
 	io.WriteCloser
+	io.ReaderAt
+	Stat() (os.FileInfo, error)
 	Sync() error
 }
 
-// Open initializes only newly created files. A failed replay never exposes a partial DB.
+// Open holds a separate path lock even when Windows requires closing the data
+// file for replacement. Never unlink the lock file while another opener may use it.
 func Open(path string) (*DB, error) {
-	const flags = os.O_RDWR | os.O_APPEND
-	f, err := os.OpenFile(path, flags|os.O_CREATE|os.O_EXCL, 0600)
-	created := err == nil
-	if errors.Is(err, os.ErrExist) {
-		f, err = os.OpenFile(path, flags, 0)
-	}
+	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
+	// Rename the target, not a symlink used to reach it.
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 
-	db := &DB{file: f}
-	if err := db.load(f, created); err != nil {
-		return nil, errors.Join(fmt.Errorf("open %q: %w", path, err), f.Close())
+	lock, err := os.OpenFile(path+"-terradb.lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	db := &DB{path: path, lock: lock}
+	if err := lockFile(lock); err != nil {
+		return nil, errors.Join(fmt.Errorf("exclusive lock: %w", err), lock.Close())
+	}
+	if err := db.recoverAndOpen(); err != nil {
+		return nil, errors.Join(fmt.Errorf("open %q: %w", path, err), db.Close())
 	}
 	return db, nil
 }
 
-func (db *DB) load(f *os.File, created bool) error {
-	if err := lockFile(f); err != nil {
-		return fmt.Errorf("exclusive lock: %w", err)
+// openData also locks the file itself for compatibility with Phase 2.
+func (db *DB) openData(create bool) error {
+	const flags = os.O_RDWR | os.O_APPEND
+	f, err := os.OpenFile(db.path, flags, 0)
+	created := false
+	if create && errors.Is(err, os.ErrNotExist) {
+		f, err = os.OpenFile(db.path, flags|os.O_CREATE|os.O_EXCL, 0600)
+		created = err == nil
 	}
-	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
-		return errors.New("expected a regular database file")
+	db.file = f
+	if err := lockFile(f); err != nil {
+		return fmt.Errorf("lock data file: %w", err)
 	}
 	if created {
-		return db.appendAndSync([]byte(fileHeader))
+		if err := db.appendAndSync([]byte(fileHeader)); err != nil {
+			return err
+		}
 	}
+	return db.rebuild()
+}
 
-	r := bufio.NewReader(f)
+// scan validates the complete v1 history without retaining the decoded values.
+// ReadAt keeps replay, random reads and appends independent of the file cursor.
+func scan(f logFile, size int64, visit func(int64, record) error) error {
+	r := bufio.NewReader(io.NewSectionReader(f, 0, size))
 	if err := readHeader(r); err != nil {
 		return fmt.Errorf("file header: %w", err)
 	}
-	for offset := int64(len(fileHeader)); offset < info.Size(); {
-		rec, err := readRecord(r, info.Size()-offset)
+	for offset := int64(len(fileHeader)); offset < size; {
+		rec, err := readRecord(r, size-offset)
 		if err != nil {
 			return fmt.Errorf("record at byte %d: %w", offset, err)
 		}
-		if rec.op == opSet {
-			db.index.Set(rec.key, rec.value)
-		} else {
-			db.index.Delete(rec.key)
+		if err := visit(offset, rec); err != nil {
+			return err
 		}
 		offset += int64(recordOverhead + len(rec.key) + len(rec.value))
 	}
 	return nil
 }
 
-func (db *DB) appendAndSync(buf []byte) error {
-	n, err := db.file.Write(buf)
-	if err == nil && n != len(buf) {
-		err = io.ErrShortWrite
-	}
+func (db *DB) rebuild() error {
+	info, err := db.file.Stat()
 	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("expected a regular database file")
+	}
+	db.offsets = make(map[string]int64)
+	db.size = info.Size()
+	db.total = 0
+	return scan(db.file, db.size, func(offset int64, rec record) error {
+		if rec.op == opSet {
+			db.offsets[rec.key] = offset
+		} else {
+			delete(db.offsets, rec.key)
+		}
+		db.total++
+		return nil
+	})
+}
+
+func writeAll(w io.Writer, buf []byte) error {
+	n, err := w.Write(buf)
+	if err == nil && n != len(buf) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
+func (db *DB) appendAndSync(buf []byte) error {
+	if err := writeAll(db.file, buf); err != nil {
 		return fmt.Errorf("append: %w", err)
 	}
 	if err := db.file.Sync(); err != nil {
@@ -92,55 +152,107 @@ func (db *DB) appendAndSync(buf []byte) error {
 }
 
 func (db *DB) persist(rec record) error {
-	if db.writeErr != nil {
-		return db.writeErr
-	}
-	if db.file == nil {
-		return nil
-	}
 	buf, err := encodeRecord(rec)
 	if err != nil {
 		return err
 	}
-	db.writeErr = db.appendAndSync(buf)
-	return db.writeErr
-}
-
-// Set updates the index only after a durable write in file mode.
-func (db *DB) Set(key, value string) error {
-	if err := db.persist(record{op: opSet, key: key, value: value}); err != nil {
+	if err := db.appendAndSync(buf); err != nil {
+		db.writeErr = err
 		return err
 	}
-	db.index.Set(key, value)
+	if rec.op == opSet {
+		// The CLI key can be a substring of a line containing a large value.
+		db.offsets[strings.Clone(rec.key)] = db.size
+	} else {
+		delete(db.offsets, rec.key)
+	}
+	db.size += int64(len(buf))
+	db.total++
 	return nil
 }
 
-// Delete writes a tombstone only when the key exists.
+func (db *DB) Set(key, value string) error {
+	if db.writeErr != nil {
+		return db.writeErr
+	}
+	if db.file == nil {
+		db.memory.Set(key, value)
+		return nil
+	}
+	return db.persist(record{op: opSet, key: key, value: value})
+}
+
 func (db *DB) Delete(key string) (bool, error) {
 	if db.writeErr != nil {
 		return false, db.writeErr
 	}
-	if !db.index.Exists(key) {
+	if db.file == nil {
+		return db.memory.Delete(key), nil
+	}
+	if !db.Exists(key) {
 		return false, nil
 	}
-	if err := db.persist(record{op: opDelete, key: key}); err != nil {
-		return false, err
-	}
-	return db.index.Delete(key), nil
+	err := db.persist(record{op: opDelete, key: key})
+	return err == nil, err
 }
 
-func (db *DB) Get(key string) (string, bool) { return db.index.Get(key) }
-func (db *DB) Exists(key string) bool        { return db.index.Exists(key) }
-func (db *DB) Keys() []string                { return db.index.Keys() }
-func (db *DB) Count() int                    { return db.index.Count() }
+// Get distinguishes a missing key from an unreadable or corrupt record.
+func (db *DB) Get(key string) (string, bool, error) {
+	if db.file == nil {
+		if db.writeErr != nil {
+			return "", false, db.writeErr
+		}
+		v, ok := db.memory.Get(key)
+		return v, ok, nil
+	}
+	offset, ok := db.offsets[key]
+	if !ok {
+		return "", false, nil
+	}
+	remaining := db.size - offset
+	rec, err := readRecord(io.NewSectionReader(db.file, offset, remaining), remaining)
+	if err != nil {
+		return "", false, fmt.Errorf("record at byte %d: %w", offset, err)
+	}
+	if rec.op != opSet || rec.key != key {
+		return "", false, fmt.Errorf("index mismatch at byte %d", offset)
+	}
+	return rec.value, true, nil
+}
 
-// Close releases the lock and the file. All writes have already been synced individually.
+func (db *DB) Exists(key string) bool {
+	if db.file == nil {
+		return db.memory.Exists(key)
+	}
+	_, ok := db.offsets[key]
+	return ok
+}
+
+func (db *DB) Keys() []string {
+	if db.file == nil {
+		return db.memory.Keys()
+	}
+	return slices.Sorted(maps.Keys(db.offsets))
+}
+
+func (db *DB) Count() int {
+	if db.file == nil {
+		return db.memory.Count()
+	}
+	return len(db.offsets)
+}
+
+// Close releases the data file before the path lock, including on error.
 func (db *DB) Close() error {
 	db.writeErr = os.ErrClosed
-	if db.file == nil {
-		return nil
+	var err error
+	if db.file != nil {
+		err = db.file.Close()
+		db.file = nil
 	}
-	err := db.file.Close()
-	db.file = nil
+	if db.lock != nil {
+		err = errors.Join(err, db.lock.Close())
+		db.lock = nil
+	}
 	return err
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,13 +19,64 @@ func TestFileSessions(t *testing.T) {
 		{"KEYS\nGET 気温\nDELETE k", "k\n気温\n21 C\nOK\n"},
 		{"EXISTS k\nGET k\nCOUNT\n", "false\nNOT FOUND\n1\n"},
 	} {
-		var out strings.Builder
-		if err := start(path, strings.NewReader(session.input), &out); err != nil {
-			t.Fatal(err)
+		if got := sessionAt(t, path, session.input); got != session.want {
+			t.Fatalf("got %q, want %q", got, session.want)
 		}
-		if got := out.String(); got != banner+session.want {
-			t.Fatalf("got %q, want %q", got, banner+session.want)
-		}
+	}
+}
+
+func TestCompactionAcrossSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "compact.db")
+	input := "SET k old\nSET k new\nSET gone x\nDELETE gone\n"
+	if got := sessionAt(t, path, input); got != "OK\nOK\nOK\nOK\n" {
+		t.Fatalf("setup: %q", got)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := sessionAt(t, path, "COMPACT extra\nstats\nCoMpAcT\nSTATS\nGET k\nGET gone\n")
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() >= before.Size() {
+		t.Fatalf("file did not shrink: %d to %d bytes", before.Size(), after.Size())
+	}
+	want := fmt.Sprintf(`ERR usage: COMPACT
+Active keys: 1
+Total records: 4
+File size (bytes): %d
+Obsolete records: 3
+Before compaction (bytes): 0
+After compaction (bytes): 0
+OK
+Active keys: 1
+Total records: 1
+File size (bytes): %d
+Obsolete records: 0
+Before compaction (bytes): %d
+After compaction (bytes): %d
+new
+NOT FOUND
+`, before.Size(), after.Size(), before.Size(), after.Size())
+	if got != want {
+		t.Fatalf("got:\n%swant:\n%s", got, want)
+	}
+
+	got = sessionAt(t, path, "GET k\nGET gone\nSTATS\n")
+	want = fmt.Sprintf(`new
+NOT FOUND
+Active keys: 1
+Total records: 1
+File size (bytes): %d
+Obsolete records: 0
+Before compaction (bytes): 0
+After compaction (bytes): 0
+`, after.Size())
+	if got != want {
+		t.Fatalf("after restart got:\n%swant:\n%s", got, want)
 	}
 }
 

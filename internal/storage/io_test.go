@@ -3,11 +3,14 @@ package storage
 import (
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
 // Simulate failures that are hard to trigger reliably on every OS.
 type faultFile struct {
+	*os.File
 	writeErr, syncErr, closeErr error
 	short                       bool
 	writes, syncs, closes       int
@@ -46,9 +49,16 @@ func TestFailedWriteStopsFurtherAppends(t *testing.T) {
 		for _, op := range []string{"SET", "DELETE"} {
 			t.Run(tc.name+"/"+op, func(t *testing.T) {
 				file := tc.file
-				db := &DB{file: &file}
-				db.index.Set("k", "old")
-				var err error
+				db, err := Open(filepath.Join(t.TempDir(), "io.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Set("k", "old"); err != nil {
+					t.Fatal(err)
+				}
+				file.File = db.file.(*os.File)
+				defer file.File.Close()
+				db.file = &file
 				if op == "SET" {
 					err = db.Set("k", "new")
 				} else {
@@ -67,7 +77,7 @@ func TestFailedWriteStopsFurtherAppends(t *testing.T) {
 				if deleted, err := db.Delete("k"); deleted || !errors.Is(err, tc.want) {
 					t.Fatalf("second Delete returned %t, %v", deleted, err)
 				}
-				if v, ok := db.Get("k"); !ok || v != "old" {
+				if v, ok, err := db.Get("k"); err != nil || !ok || v != "old" {
 					t.Fatal("index changed despite failed operation")
 				}
 				if file.writes != 1 || file.syncs != tc.syncs {
@@ -84,7 +94,7 @@ func TestFailedWriteStopsFurtherAppends(t *testing.T) {
 func TestSyncPerChangeAndCloseError(t *testing.T) {
 	want := errors.New("close failed")
 	file := &faultFile{closeErr: want}
-	db := &DB{file: file}
+	db := &DB{file: file, offsets: make(map[string]int64)}
 	if err := db.Set("k", "v"); err != nil {
 		t.Fatal(err)
 	}
