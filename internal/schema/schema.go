@@ -39,7 +39,8 @@ type Table struct {
 // ErrInvalid distinguishes rejected input from a storage failure.
 var ErrInvalid = errors.New("schema")
 
-func validName(name string) bool {
+// ValidName reports whether a table or column name fits the schema format.
+func ValidName(name string) bool {
 	if len(name) == 0 || len(name) > MaxNameBytes || !utf8.ValidString(name) {
 		return false
 	}
@@ -55,7 +56,7 @@ func validName(name string) bool {
 }
 
 func (t Table) validate() error {
-	if !validName(t.Name) {
+	if !ValidName(t.Name) {
 		return fmt.Errorf("%w: invalid table name", ErrInvalid)
 	}
 	if len(t.Columns) == 0 || len(t.Columns) > MaxColumns {
@@ -63,7 +64,7 @@ func (t Table) validate() error {
 	}
 	seen := make(map[string]bool, len(t.Columns))
 	for i, col := range t.Columns {
-		if !validName(col.Name) {
+		if !ValidName(col.Name) {
 			return fmt.Errorf("%w: invalid name for column %d", ErrInvalid, i+1)
 		}
 		if seen[col.Name] {
@@ -125,7 +126,7 @@ func (c Catalog) Names() []string {
 func (c Catalog) lookup(name string) (Table, error) {
 	t, ok := c.tables[name]
 	if !ok {
-		if !validName(name) {
+		if !ValidName(name) {
 			return Table{}, fmt.Errorf("%w: invalid table name", ErrInvalid)
 		}
 		return Table{}, fmt.Errorf("%w: table %q not found", ErrInvalid, name)
