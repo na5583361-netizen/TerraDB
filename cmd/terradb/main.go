@@ -2,12 +2,17 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/na5583361-netizen/TerraDB/internal/executor"
 	"github.com/na5583361-netizen/TerraDB/internal/storage"
@@ -16,13 +21,46 @@ import (
 const version = "TerraDB v0.10.0"
 
 func main() {
-	path := flag.String("db", "terradb.db", "database file or :memory: for a temporary session")
+	path := flag.String("db", "terradb.db", "database file or :memory: for a temporary database")
+	server := flag.Bool("server", false, "serve one shared DB over loopback TCP")
+	client := flag.Bool("client", false, "connect to a TerraDB TCP server")
+	addr := flag.String("addr", "127.0.0.1:7432", "loopback IP:port (server port 0 selects a free port)")
+	timeout := flag.Duration("timeout", 2*time.Minute, "server read/write or client dial/round-trip timeout")
+	command := flag.String("exec", "", "send one command including embedded newlines (client only)")
 	flag.Parse()
-	if flag.NArg() != 0 || *path == "" {
+	given := make(map[string]bool)
+	flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if flag.NArg() != 0 || *path == "" || (*server && *client) ||
+		(*client && given["db"]) || (!*client && given["exec"]) ||
+		(!*server && !*client && (given["addr"] || given["timeout"])) {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := start(*path, os.Stdin, os.Stdout); err != nil {
+	if *server || *client {
+		ap, err := netip.ParseAddrPort(*addr)
+		if err != nil || !ap.Addr().IsLoopback() || (*client && ap.Port() == 0) || *timeout <= 0 {
+			fmt.Fprintln(os.Stderr, "terradb: use a loopback IP:port and positive timeout (port 0 is server-only)")
+			os.Exit(2)
+		}
+	}
+
+	var err error
+	switch {
+	case *server:
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err = withDB(*path, func(db *storage.DB) error {
+			return listen(ctx, *addr, db, *timeout, os.Stdout)
+		})
+		stop()
+	case *client:
+		if !given["exec"] {
+			command = nil
+		}
+		err = connect(*addr, *timeout, command, os.Stdin, os.Stdout)
+	default:
+		err = start(*path, os.Stdin, os.Stdout)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "terradb:", err)
 		os.Exit(1)
 	}
