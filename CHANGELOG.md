@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Phase 9 — WAL recovery (v0.9.0)
+
+- Publish one synced physical redo image per persistent SQL row transaction. Verify and retire it after each checkpoint. Reopen under the path lock to recover interrupted commits.
+- Preserve legacy file formats. Keep any `PATH-terradb.wal` with the database and recover with v0.9 before downgrading. See [recovery](docs/recovery.md) and the [Japanese lesson](docs/learning/phase-09.md).
+
 ### Phase 8 — SQL transactions (v0.8.0)
 
 - Added `BEGIN`, `COMMIT` and `ROLLBACK` for row changes across existing tables. Each session sees its own writes, including primary key updates. A rejected statement preserves earlier changes. Closing a session discards pending work.

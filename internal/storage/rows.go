@@ -159,15 +159,11 @@ func (db *DB) ReplaceRows(name string, values [][]any) error {
 }
 
 func (db *DB) saveRows(set rowSet, pending string) error {
-	return db.saveRowsWith(set, pending, os.Rename)
-}
-
-func (db *DB) saveRowsWith(set rowSet, pending string, replace func(string, string) error) error {
 	next := encodeRows(set, pending)
 	if next == nil && db.rowBytes == nil {
 		return checkSnapshot(db.path+rowsSuffix, maxRowsSize, nil)
 	}
-	if err := saveSnapshot(db.path+rowsSuffix, maxRowsSize, db.rowBytes, next, replace); err != nil {
+	if err := saveSnapshot(db.path+rowsSuffix, maxRowsSize, db.rowBytes, next, os.Rename); err != nil {
 		db.writeErr = fmt.Errorf("save rows: %w", err)
 		return db.writeErr
 	}

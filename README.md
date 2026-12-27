@@ -2,7 +2,9 @@
 
 [日本語](README.ja.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
 
-TerraDB is a database built from scratch using the Go standard library. **Phase 8 (v0.8.0)** adds transactions for SQL row changes. Existing key-value, schema and row files keep their formats.
+TerraDB is a database built from scratch using the Go standard library. **Phase 9 (v0.9.0)** adds crash recovery for SQL row commits. Existing key-value, schema and row files keep their formats.
+
+**Never open a database with a pending WAL in an older version.** Reopen with v0.9 first, verify the data and close cleanly. Keep all companion files together. The WAL covers SQL row changes only. OS crashes and power loss are outside the tested scope.
 
 ## Try a transaction
 
@@ -33,7 +35,7 @@ The first query sees your pending value of 7. After `ROLLBACK` it reads 10. The 
 - A syntax error, constraint violation or second `BEGIN` leaves earlier changes pending. Correct the statement or run `ROLLBACK`. A later `COMMIT` will include all successful statements.
 - A transaction can change rows in several existing tables. While a writer holds the database, TerraDB rejects other writers, `CREATE TABLE`, `DROP TABLE`, `DEFINE`, `SET`, `DELETE key` and `COMPACT`. Key reads, `SELECT` and `EXPLAIN` are available.
 - In one process, separate SQL sessions can share a DB. Each reader sees committed data at the start of its statement. Only the writer sees its pending rows. The file lock still prevents a second CLI from opening the same database.
-- A storage error during commit ends the transaction and stops writes. **Reopen and check the rows before retrying.** A replacement may have completed before a sync or reply failure. Crash recovery with a write-ahead log is planned for Phase 9. See the [guarantees and limitations](docs/architecture.md#acid-の保証範囲).
+- A storage error during commit ends the transaction and stops writes. **Reopen and check the rows before retrying.** A replacement may have completed before a sync or reply failure. A synced redo image is published before replacing rows. Opening the DB replays a pending [WAL](docs/wal-format.md). See the [guarantees and limitations](docs/architecture.md#acid-の保証範囲).
 
 ## Run SQL and reopen the database
 
@@ -43,7 +45,7 @@ On Linux or Windows with Go 1.26.0 or later, run this command from the repositor
 go run ./cmd/terradb -db users.db
 ```
 
-When `TerraDB v0.8.0` appears, enter the following statements.
+When `TerraDB v0.9.0` appears, enter the following statements.
 
 ```sql
 CREATE TABLE users (
@@ -157,7 +159,7 @@ Choose an unused filename on a local file system that supports hard links.
 go run ./cmd/terradb -db sensors.db
 ```
 
-After `TerraDB v0.8.0` appears, enter these commands to check a range and compare the file before and after compaction.
+After `TerraDB v0.9.0` appears, enter these commands to check a range and compare the file before and after compaction.
 
 ```text
 SET sensor:1 23.5 C
@@ -232,7 +234,7 @@ Sizes are in bytes. The two compaction sizes reset to zero on restart. In memory
 
 ## Limits and data safety
 
-- **Close the database and back up `PATH`, `PATH-schema` and `PATH-rows` together, including every file that exists.** A lost `PATH-rows` file is indistinguishable from a legacy database with no SQL rows. Versions before v0.7.0 cannot see the rows or their extended constraints. Reserve `-schema`, `-rows` and their `-*.tmp` files for TerraDB.
+- **Close the database and back up `PATH`, `PATH-schema` `PATH-rows` and `PATH-terradb.wal` together, including every file that exists.** A lost `PATH-rows` file is indistinguishable from a legacy database with no SQL rows. Versions before v0.7.0 cannot see the rows or their extended constraints. Reserve `-schema`, `-rows` and their `-*.tmp` files for TerraDB.
 - SQL rows are held in memory. Both modes limit a database to 1,048,576 cells and a 64 MiB encoded row snapshot. Large reads and updates can require additional memory.
 - Only one process can open a database at a time. Reserve the suffixes `-terradb.lock` and `-compact.bak` for TerraDB. Compaction requires space for the new file and uses a hard link to retain the original during replacement. After an interruption, reopen the same path with its backup in place. See the [recovery procedure](docs/storage-format.md#コンパクション中断時の復旧).
 - Persistent keys are limited to 64 KiB and values to 16 MiB. The [CLI](cmd/terradb/main.go) accepts up to 17 MiB per line including line endings. The assembled `CREATE TABLE` statement also has a 17 MiB limit.
@@ -240,7 +242,7 @@ Sizes are in bytes. The two compaction sizes reset to zero on restart. In memory
 
 ## Development
 
-Start with [AGENTS.md](AGENTS.md), the [design](docs/architecture.md) and the [Phase 8 handoff](docs/phase-08-handoff.md). The [Japanese transaction walkthrough](docs/learning/phase-08.md) explains isolation, locks and ACID with a two-row example. The [Phase 4 walkthrough](docs/learning/phase-04.md) explains the B+ tree and benchmarks.
+Start with [AGENTS.md](AGENTS.md), the [design](docs/architecture.md) and the [Phase 9 handoff](docs/phase-09-handoff.md). The [Japanese transaction walkthrough](docs/learning/phase-08.md) explains isolation, locks and ACID with a two-row example. The [Phase 4 walkthrough](docs/learning/phase-04.md) explains the B+ tree and benchmarks.
 
 Run `go test ./...` for SQL, schema, tree, storage, CLI and failure tests. [CI](.github/workflows/ci.yml) checks Linux and Windows, including separate CLI processes for restarts, range queries, compaction, schema validation, SQL execution and transaction boundaries. Linux also runs `go test -race -count=1 ./...`.
 

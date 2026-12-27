@@ -1,6 +1,6 @@
 # TerraDB 開発ガイド
 
-新しいチャットで作業を引き継ぐときは、`git status --short --branch` と `git log -1 --oneline` で現在地を確かめます。[開発規約](AGENTS.md)と [Phase 8 の引き継ぎ](docs/phase-08-handoff.md)を読み、手元のブランチに対象の実装が含まれているか確認してください。
+新しいチャットで作業を引き継ぐときは、`git status --short --branch` と `git log -1 --oneline` で現在地を確かめます。[開発規約](AGENTS.md)と [Phase 9 の引き継ぎ](docs/phase-09-handoff.md)を読み、手元のブランチに対象の実装が含まれているか確認してください。
 
 ## 開発を始める
 
@@ -11,11 +11,13 @@ go version
 go run ./cmd/terradb -db :memory:
 ```
 
-`TerraDB v0.8.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`RANGE message message`、`EXIT` を順に入力します。`OK`、`Hello TerraDB`、`message Hello TerraDB` が返り、終了することを確認します。`-db :memory:` では終了時にデータが消え、`COMPACT` は使えません。
+`TerraDB v0.9.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`RANGE message message`、`EXIT` を順に入力します。`OK`、`Hello TerraDB`、`message Hello TerraDB` が返り、終了することを確認します。`-db :memory:` では終了時にデータが消え、`COMPACT` は使えません。
 
 SQL 解析は `LEX SELECT * FROM t;` と `PARSE SELECT * FROM t;` で試せます。表の登録は不要です。[SQL 文法](docs/sql-grammar.md)と [Phase 6 の学習資料](docs/learning/phase-06.md)でエラーの読み方と AST を確認してください。字句解析は `go test -fuzz=FuzzLexer -fuzztime=30s ./internal/sql`、構文解析は `go test -fuzz=FuzzParse -fuzztime=30s ./internal/sql` で追加の入力を生成できます。
 
 SQL 実行は[Phase 7 の学習資料](docs/learning/phase-07.md)の `users` で確認します。`go test -run TestSQLSessions -v ./cmd/terradb` で入力から再起動後の検索まで、`go test -run TestExplainAndIndexAccess -v ./internal/executor` で主キー検索の候補数まで検証できます。
+
+WAL の検証には `go test -count=1 -v ./internal/storage -run WAL` を使います。子プロセスの強制終了はテストの一時 DB に限定します。[復旧手順](docs/recovery.md)も確認してください。
 
 トランザクションは[Phase 8 の学習資料](docs/learning/phase-08.md)で確定・破棄・制約違反を試せます。複数の利用者を模擬するには `go test -race -count=10 -run TestConcurrentSessions ./internal/executor` を実行します。1 つの `storage.DB` を共有し、利用者ごとに `executor.NewSession(db)` を作って終了時に `Close` を呼び出します。
 

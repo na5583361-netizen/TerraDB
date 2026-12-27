@@ -9,7 +9,7 @@ import (
 	"testing/iotest"
 )
 
-const banner = "TerraDB v0.8.0\n"
+const banner = "TerraDB v0.9.0\n"
 
 func session(t *testing.T, input string) string {
 	t.Helper()
