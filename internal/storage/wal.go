@@ -100,7 +100,7 @@ func (db *DB) checkpoint(wal, current, after []byte, replace func(string, string
 	return nil
 }
 
-func (db *DB) replayWAL(wal []byte) error {
+func (db *DB) replayWAL(wal []byte, replace func(string, string) error) error {
 	after, err := parseWAL(wal, encodeCatalog(db.catalog), db.rowBytes)
 	if err != nil {
 		return err
@@ -128,7 +128,7 @@ func (db *DB) replayWAL(wal []byte) error {
 			return fmt.Errorf("missing constrained table %q", name)
 		}
 	}
-	if err := db.checkpoint(wal, db.rowBytes, after, os.Rename); err != nil {
+	if err := db.checkpoint(wal, db.rowBytes, after, replace); err != nil {
 		return err
 	}
 	db.rows = groups

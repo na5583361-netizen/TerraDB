@@ -90,7 +90,7 @@ func Open(path string) (*DB, error) {
 		return nil, errors.Join(fmt.Errorf("open %q: %w", path, err), db.Close())
 	}
 	if wal != nil {
-		if err := db.replayWAL(wal); err != nil {
+		if err := db.replayWAL(wal, os.Rename); err != nil {
 			return nil, errors.Join(fmt.Errorf("recover WAL: %w", err), db.Close())
 		}
 	}
