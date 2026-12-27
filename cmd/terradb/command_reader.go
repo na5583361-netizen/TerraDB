@@ -15,7 +15,7 @@ type commandReader struct {
 
 // Only a CREATE TABLE ending in '(' or ',' requests more input. Continue
 // through column definitions and a closing ')'. If the statement is
-// incomplete, leave the following command for the next call.
+// incomplete, allow a read-only command to start a fresh line.
 func (r *commandReader) next() (string, error) {
 	line := r.pending
 	r.pending = ""
@@ -32,27 +32,36 @@ func (r *commandReader) next() (string, error) {
 
 	var stmt strings.Builder
 	stmt.WriteString(line)
+	tooLong := false
 	for {
 		part, err := readCommand(r.reader)
 		if err == io.EOF {
 			break
 		}
+		if err == errLineTooLong {
+			tooLong = true
+			continue
+		}
 		if err != nil {
 			return "", err
 		}
-		text := strings.TrimSpace(part)
-		if text != "" && text[0] != ')' && !columnLine(text) {
+		if resumesSession(part) {
 			r.pending = part
 			break
 		}
 		if stmt.Len()+1+len(part) > maxLineSize {
-			return "", errLineTooLong
+			tooLong = true
 		}
-		stmt.WriteByte('\n')
-		stmt.WriteString(part)
+		if !tooLong {
+			stmt.WriteByte('\n')
+			stmt.WriteString(part)
+		}
 		if strings.ContainsAny(part, ");") {
 			break
 		}
+	}
+	if tooLong {
+		return "", errLineTooLong
 	}
 	return stmt.String(), nil
 }
@@ -76,24 +85,19 @@ func startsCreate(line string) bool {
 	return !strings.ContainsAny(line, ");")
 }
 
-// This lookahead distinguishes a new CLI command from a column. sql.Parse
-// remains responsible for checking the entire statement and constraints.
-func columnLine(text string) bool {
-	l := sql.NewLexer(text)
-	name, _ := l.Next()
-	if name.Kind != sql.Identifier {
-		return false
+// Never dispatch a possible write (such as "SET TEXT NOT NULL," or
+// "DELETE INT") as a separate command inside a malformed CREATE TABLE.
+// Keep draining an oversized statement under the same rule.
+func resumesSession(part string) bool {
+	word, args := cutWord(part)
+	switch strings.ToUpper(word) {
+	case "HELP", "EXIT", "KEYS", "COUNT", "STATS", "TABLES":
+		return args == ""
+	case "GET", "EXISTS", "RANGE", "DESCRIBE", "VALIDATE", "EXPLAIN", "LEX", "PARSE":
+		// A quoted column name avoids ambiguity with e.g. GET INT.
+		text := strings.TrimSpace(part)
+		return !strings.HasSuffix(text, ",") && !strings.HasSuffix(text, ")")
+	default:
+		return firstSQLToken(part) == "SELECT"
 	}
-	typ, _ := l.Next()
-	if typ.Kind == sql.EOF {
-		return false
-	}
-	// Some CLI verbs are legal column names. Prefer a new command in an
-	// ambiguous case (GET INT). Quoting the identifier forces a column.
-	switch strings.ToUpper(name.Text) {
-	case "GET", "EXISTS", "RANGE", "DEFINE", "DESCRIBE", "VALIDATE", "SQL", "EXPLAIN", "LEX", "PARSE":
-		t, _ := l.Next()
-		return t.Kind == "," || t.Kind == ")"
-	}
-	return true
 }

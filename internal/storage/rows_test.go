@@ -91,7 +91,11 @@ func TestSQLRowSnapshotAndPrimaryIndex(t *testing.T) {
 			checkFile(t, path+rowsSuffix, string(before))
 			verify(db)
 		}
-		checkFile(t, path, oldLog)
+	})
+	// Windows denies a second handle access to the locked header byte.
+	checkFile(t, path, oldLog)
+	withDB(t, path, func(db *DB) {
+		before := db.rowBytes
 		if err := db.Compact(); err != nil {
 			t.Fatal(err)
 		}

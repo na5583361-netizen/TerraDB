@@ -244,3 +244,17 @@ func TestSQLIOErrorsStopSession(t *testing.T) {
 		}
 	}
 }
+
+func TestBrokenCreateCannotRunWriteCommands(t *testing.T) {
+	const input = "SET TEXT original\nSET INT keep\nCREATE TABLE bad (\n    set TEXT NOT NULL,\n    DELETE INT\n);\nGET TEXT\nGET INT\nTABLES"
+	for _, path := range []string{":memory:", filepath.Join(t.TempDir(), "sql.db")} {
+		got := sessionAt(t, path, input)
+		if !strings.HasPrefix(got, "OK\nOK\nERR sql at line 2,") || strings.Count(got, "ERR ") != 1 || !strings.HasSuffix(got, "\noriginal\nkeep\n(empty)\n") {
+			t.Fatalf("column definitions became key commands: %q", got)
+		}
+	}
+	inputLarge := "SET INT keep\nCREATE TABLE bad (\n s STRING," + strings.Repeat(" ", maxLineSize-16) + "\nDELETE INT\n);\nGET INT"
+	if got := session(t, inputLarge); got != "OK\nERR command exceeds 17 MiB\nkeep\n" {
+		t.Fatalf("oversized CREATE leaked a write: %q", got)
+	}
+}
