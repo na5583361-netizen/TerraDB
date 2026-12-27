@@ -12,20 +12,22 @@ type Stats struct {
 }
 
 func (db *DB) Stats() (Stats, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	if db.writeErr != nil {
 		return Stats{}, db.writeErr
 	}
 	if db.file == nil {
-		return Stats{ActiveKeys: db.Count()}, nil
+		return Stats{ActiveKeys: db.count()}, nil
 	}
 	info, err := db.file.Stat()
 	if err != nil {
 		return Stats{}, err
 	}
 	return Stats{
-		ActiveKeys:      db.Count(),
+		ActiveKeys:      db.count(),
 		TotalRecords:    db.total,
-		ObsoleteRecords: db.total - int64(db.Count()),
+		ObsoleteRecords: db.total - int64(db.count()),
 		FileSize:        info.Size(),
 		BeforeBytes:     db.before,
 		AfterBytes:      db.after,

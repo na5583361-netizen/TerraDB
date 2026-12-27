@@ -15,8 +15,10 @@ func (db *DB) DefineTable(t schema.Table) error {
 }
 
 func (db *DB) defineTable(t schema.Table, replace func(string, string) error) error {
-	if db.writeErr != nil {
-		return db.writeErr
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if err := db.canWrite(); err != nil {
+		return err
 	}
 	next := db.catalog.Clone()
 	if err := next.Register(t); err != nil {
@@ -33,8 +35,10 @@ func (db *DB) defineTable(t schema.Table, replace func(string, string) error) er
 
 // DropTable removes rows and the definition, leaving same-named KV data alone.
 func (db *DB) DropTable(name string) error {
-	if db.writeErr != nil {
-		return db.writeErr
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if err := db.canWrite(); err != nil {
+		return err
 	}
 	next := db.catalog.Clone()
 	if err := next.Drop(name); err != nil {
@@ -84,14 +88,20 @@ func (db *DB) changeTable(next schema.Catalog, rows rowSet, name string, replace
 }
 
 func (db *DB) Tables() []string {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	return db.catalog.Names()
 }
 
 func (db *DB) DescribeTable(name string) (schema.Table, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	return db.catalog.Lookup(name)
 }
 
 func (db *DB) ValidateRow(name string, values []any) error {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	return db.catalog.ValidateRow(name, values)
 }
 
