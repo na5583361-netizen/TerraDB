@@ -212,8 +212,8 @@ func TestSchemaWriteFailures(t *testing.T) {
 		{faultFile{writeErr: fail}, fail},
 		{faultFile{syncErr: fail}, fail},
 	} {
-		if err := writeCatalog(&tc.file, []byte(goldenSchema)); !errors.Is(err, tc.want) {
-			t.Fatalf("writeCatalog = %v, want %v", err, tc.want)
+		if err := writeSnapshot(&tc.file, []byte(goldenSchema)); !errors.Is(err, tc.want) {
+			t.Fatalf("writeSnapshot = %v, want %v", err, tc.want)
 		}
 	}
 }
@@ -227,7 +227,7 @@ func TestSchemaVerifiesWholeTemporaryFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The fake writer reports success but leaves the bad bytes in place.
-		err = writeCatalog(&faultFile{File: f}, []byte(goldenSchema))
+		err = writeSnapshot(&faultFile{File: f}, []byte(goldenSchema))
 		if closeErr := f.Close(); closeErr != nil {
 			t.Fatal(closeErr)
 		}
