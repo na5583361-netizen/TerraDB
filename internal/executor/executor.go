@@ -1,4 +1,4 @@
-// Package executor resolves and executes a single TerraDB SQL syntax tree.
+// Package executor resolves and executes SQL statements in TerraDB sessions.
 package executor
 
 import (
@@ -23,23 +23,22 @@ type Result struct {
 	RowsAffected int // INSERT, UPDATE and DELETE count matched rows
 }
 
-// Execute takes the statement returned by sql.Parse. An error never returns a
-// partial result. EXPLAIN only builds the plan, so it cannot change data.
-func Execute(db *storage.DB, stmt sql.Statement) (Result, error) {
-	switch s := stmt.(type) {
-	case sql.CreateTable:
-		t := schema.Table{Name: s.Table, Columns: make([]schema.Column, len(s.Columns))}
-		for i, c := range s.Columns {
-			t.Columns[i] = schema.Column{
-				Name: c.Name, Type: c.Type,
-				PrimaryKey: c.PrimaryKey, Nullable: !c.PrimaryKey && !c.NotNull,
-			}
+func createTable(db *storage.DB, s sql.CreateTable) error {
+	t := schema.Table{Name: s.Table, Columns: make([]schema.Column, len(s.Columns))}
+	for i, c := range s.Columns {
+		t.Columns[i] = schema.Column{
+			Name: c.Name, Type: c.Type,
+			PrimaryKey: c.PrimaryKey, Nullable: !c.PrimaryKey && !c.NotNull,
 		}
-		return Result{}, db.DefineTable(t)
-	case sql.DropTable:
-		return Result{}, db.DropTable(s.Table)
+	}
+	return db.DefineTable(t)
+}
+
+// Use the same view for binding, planning, index lookups and table scans.
+func executeRows(db storage.View, tx *storage.Tx, stmt sql.Statement) (Result, error) {
+	switch s := stmt.(type) {
 	case sql.Insert:
-		return insert(db, s)
+		return insert(db, tx, s)
 	case sql.Explain:
 		p, err := buildPlan(db, s.Statement)
 		if err != nil {
@@ -51,7 +50,7 @@ func Execute(db *storage.DB, stmt sql.Statement) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		return p.run(db)
+		return p.run(db, tx)
 	}
 }
 
@@ -63,7 +62,7 @@ func storedValue(value any) any {
 	return value
 }
 
-func insert(db *storage.DB, s sql.Insert) (Result, error) {
+func insert(db storage.View, tx *storage.Tx, s sql.Insert) (Result, error) {
 	t, err := bindTable(db, s.Table)
 	if err != nil {
 		return Result{}, err
@@ -92,7 +91,7 @@ func insert(db *storage.DB, s sql.Insert) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := db.ReplaceRows(t.Name, append(rows, row)); err != nil {
+	if err := tx.ReplaceRows(t.Name, append(rows, row)); err != nil {
 		return Result{}, err
 	}
 	return Result{RowsAffected: 1}, nil
@@ -100,7 +99,7 @@ func insert(db *storage.DB, s sql.Insert) (Result, error) {
 
 // scan returns a private snapshot and the positions that passed WHERE. A point
 // SELECT needs just one row. Writes stage a complete snapshot for ReplaceRows.
-func (p *plan) scan(db *storage.DB) ([][]any, []int, error) {
+func (p *plan) scan(db storage.View) ([][]any, []int, error) {
 	if p.key != nil {
 		pos, row, ok, err := db.LookupPrimary(p.table, p.key.Value.Value)
 		if err != nil || !ok || !p.filter(row) {
@@ -125,7 +124,7 @@ func (p *plan) scan(db *storage.DB) ([][]any, []int, error) {
 	return rows, matches, nil
 }
 
-func (p *plan) run(db *storage.DB) (Result, error) {
+func (p *plan) run(db storage.View, tx *storage.Tx) (Result, error) {
 	rows, matches, err := p.scan(db)
 	if err != nil {
 		return Result{}, err
@@ -155,7 +154,7 @@ func (p *plan) run(db *storage.DB) (Result, error) {
 		}
 		rows = append(next, rows[start:]...)
 	}
-	if err := db.ReplaceRows(p.table, rows); err != nil {
+	if err := tx.ReplaceRows(p.table, rows); err != nil {
 		return Result{}, err
 	}
 	return Result{RowsAffected: len(matches)}, nil

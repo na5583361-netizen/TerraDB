@@ -163,14 +163,18 @@ func TestExplainAndIndexAccess(t *testing.T) {
 		{"(id=1 AND age=20) OR id=2", 2, 2},
 		{"id>0", 2, 2},
 	} {
-		p, err := buildPlan(&db, parse(t, "SELECT id FROM users WHERE "+tc.where))
+		view, err := db.View()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := buildPlan(view, parse(t, "SELECT id FROM users WHERE "+tc.where))
 		if err != nil {
 			t.Fatal(err)
 		}
 		original := p.filter
 		checks := 0
 		p.filter = func(row []any) bool { checks++; return original(row) }
-		got, err := p.run(&db)
+		got, err := p.run(view, nil)
 		if err != nil || checks != tc.checks || len(got.Rows) != tc.matched {
 			t.Fatalf("%s: checks=%d, got=%#v, err=%v", tc.where, checks, got, err)
 		}

@@ -32,7 +32,7 @@ type assignment struct {
 	value any
 }
 
-func buildPlan(db *storage.DB, stmt sql.Statement) (*plan, error) {
+func buildPlan(db storage.View, stmt sql.Statement) (*plan, error) {
 	var name string
 	var where sql.Condition
 	switch s := stmt.(type) {
