@@ -53,3 +53,4 @@ go.work.sum
 # SQL row snapshot and temporary files
 *-rows
 *-rows-*.tmp
+*-terradb.wal-*.tmp

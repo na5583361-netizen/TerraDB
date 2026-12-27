@@ -150,10 +150,10 @@ func (tx *Tx) commit(replace func(string, string) error) error {
 	if db.file != nil {
 		err := checkSnapshot(db.path+schemaSuffix, maxSchemaSize, encodeCatalog(db.catalog))
 		if err == nil {
-			err = db.saveRowsWith(next, "", replace)
+			err = db.commitRows(encodeRows(next, ""), replace)
 		}
 		if err != nil {
-			db.writeErr = fmt.Errorf("commit failed, close and reopen to check the outcome: %w", err)
+			db.writeErr = fmt.Errorf("commit outcome uncertain, close and reopen to check the outcome: %w", err)
 			return db.writeErr
 		}
 	}

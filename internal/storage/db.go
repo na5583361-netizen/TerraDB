@@ -79,8 +79,20 @@ func Open(path string) (*DB, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open rows for %q: %w", path, err), db.Close())
 	}
+	wal, err := readSnapshot(path+walSuffix, maxWALSize)
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	if wal != nil && (pending || db.catalog.Len() == 0) {
+		return nil, errors.Join(errors.New("WAL without stable schema"), db.Close())
+	}
 	if err := db.recoverAndOpen(); err != nil {
 		return nil, errors.Join(fmt.Errorf("open %q: %w", path, err), db.Close())
+	}
+	if wal != nil {
+		if err := db.replayWAL(wal); err != nil {
+			return nil, errors.Join(fmt.Errorf("recover WAL: %w", err), db.Close())
+		}
 	}
 	// Only retire a pending marker after validating both the catalog and log.
 	if pending {
