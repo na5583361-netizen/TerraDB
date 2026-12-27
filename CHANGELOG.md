@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Phase 8 — SQL transactions (v0.8.0)
+
+- Added `BEGIN`, `COMMIT` and `ROLLBACK` for row changes across existing tables. Each session sees its own writes, including primary key updates. A rejected statement preserves earlier changes. Closing a session discards pending work.
+- Added a single writer per database and consistent statement reads in independent sessions. Concurrent writers, schema changes, key writes and compaction are rejected during a transaction. SQL row changes outside an explicit transaction commit automatically.
+- Kept the v1 key log, schema and row formats. One commit saves a single row snapshot. A storage failure ends the transaction and blocks writes until reopen. Verify the result before retrying. Full crash recovery remains a Phase 9 goal.
+- Added concurrency, constraint, rollback, restart and interrupted commit tests. CI runs the race detector on Linux. See the [Japanese lesson](docs/learning/phase-08.md), [ACID scope](docs/architecture.md#acid-の保証範囲) and [verification notes](docs/phase-08-handoff.md).
+
 ### Phase 7 — SQL execution engine (v0.7.0)
 
 - Execute `CREATE TABLE`, `DROP TABLE`, `INSERT`, `SELECT`, `UPDATE` and `DELETE FROM` in the CLI. Results show column names, values and row counts. Existing key commands, `LEX` and `PARSE` retain their roles.
