@@ -96,3 +96,39 @@ func TestTCPStorageFailureStopsServer(t *testing.T) {
 	}
 	expectDisconnect(t, other)
 }
+
+func TestTCPExitReleasesWriterBeforeReply(t *testing.T) {
+	db := new(storage.DB)
+	defer db.Close()
+	server, client := net.Pipe()
+	defer client.Close()
+	if err := client.SetDeadline(time.Now().Add(tcpWait)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer server.Close()
+		done <- serveConn(t.Context(), server, db, tcpWait)
+	}()
+	if err := wire.Write(client, wire.Request, []byte("BEGIN")); err != nil {
+		t.Fatal(err)
+	}
+	if kind, _, err := wire.ReadResponse(client); err != nil || kind != wire.Result {
+		t.Fatalf("BEGIN: %d %v", kind, err)
+	}
+	if err := wire.Write(client, wire.Request, []byte("EXIT")); err != nil {
+		t.Fatal(err)
+	}
+	// Read just the first byte so the server is still blocked in Write.
+	var first [1]byte
+	if _, err := client.Read(first[:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Set("a", "v"); err != nil {
+		t.Errorf("EXIT still owns writer: %v", err)
+	}
+	client.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

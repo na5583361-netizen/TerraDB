@@ -94,6 +94,11 @@ func serveConn(ctx context.Context, conn net.Conn, db *storage.DB, timeout time.
 		if err != nil {
 			return err
 		}
+		if kind == wire.Bye {
+			// Release any writer before acknowledging EXIT, even when
+			// the peer stops reading in the middle of the header.
+			session.Close()
+		}
 		if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 			break
 		}
