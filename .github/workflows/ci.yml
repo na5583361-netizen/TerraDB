@@ -63,3 +63,31 @@ jobs:
           [[ "$output" == *$'\n{"kind":"SELECT","ast":{"table":"t","columns":["*"]}}\n'* ]]
           [[ "$output" == *$'\nERR sql at line 1, column 16: expected end of statement, got DELETE\n'* ]]
           [[ "$output" == *$'\n{"kind":"CREATE TABLE","ast":{"table":"t","columns":[{"name":"x","type":"INT"}]}}\n(empty)\n0' ]]
+      - name: Execute SQL and verify rows and user keys across restarts
+        shell: bash
+        run: |
+          dir=$(mktemp -d)
+          db="$dir/rows.db"
+          first=$(go run ./cmd/terradb -db "$db" <<'SQL'
+          CREATE TABLE users (
+              id INTEGER PRIMARY KEY,
+              name TEXT NOT NULL,
+              age INTEGER
+          );
+          INSERT INTO users VALUES (1, 'Takuya', 20);
+          INSERT INTO users VALUES (2, 'Alice', 22);
+          SELECT * FROM users;
+          SELECT name FROM users WHERE age >= 21;
+          UPDATE users SET age = 21 WHERE id = 1;
+          DELETE FROM users WHERE id = 2;
+          SELECT * FROM users;
+          SQL
+          )
+          [[ "$first" == *$'\n1  | Takuya | 20\n2  | Alice  | 22\n(2 rows)\nname\n-----\nAlice\n(1 row)\n'* ]]
+          [[ "$first" == *$'\nOK 1\nOK 1\nid | name   | age\n---+--------+----\n1  | Takuya | 21\n(1 row)' ]]
+          second=$(printf '%s\n' 'SET users user' 'COMPACT' 'COUNT' 'SELECT age FROM users WHERE id=1' | go run ./cmd/terradb -db "$db")
+          [[ "$second" == *$'\nOK\nOK\n1\nage\n---\n21\n(1 row)' ]]
+          third=$(printf '%s\n' 'SELECT name FROM users' 'DROP TABLE users' | go run ./cmd/terradb -db "$db")
+          [[ "$third" == *$'\nname\n------\nTakuya\n(1 row)\nOK' ]]
+          fourth=$(printf '%s\n' 'TABLES' 'GET users' | go run ./cmd/terradb -db "$db")
+          [[ "$fourth" == *$'\n(empty)\nuser' ]]

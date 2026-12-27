@@ -17,11 +17,13 @@ import (
 
 // DB is for sequential use. Its zero value is an in-memory database.
 type DB struct {
-	memory  kv.Store // only used in memory mode
-	catalog schema.Catalog
-	path    string
-	lock    *os.File // stable across replacement of the data file
-	file    logFile
+	memory   kv.Store // only used in memory mode
+	catalog  schema.Catalog
+	rows     rowSet
+	rowBytes []byte // last verified snapshot for detecting external changes
+	path     string
+	lock     *os.File // stable across replacement of the data file
+	file     logFile
 
 	offsets bptree.Tree[int64]
 	size    int64 // next append offset
@@ -67,8 +69,18 @@ func Open(path string) (*DB, error) {
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open schema for %q: %w", path, err), db.Close())
 	}
+	pending, err := db.loadRows()
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("open rows for %q: %w", path, err), db.Close())
+	}
 	if err := db.recoverAndOpen(); err != nil {
 		return nil, errors.Join(fmt.Errorf("open %q: %w", path, err), db.Close())
+	}
+	// Only retire a pending marker after validating both the catalog and log.
+	if pending {
+		if err := db.saveRows(db.rows, ""); err != nil {
+			return nil, errors.Join(err, db.Close())
+		}
 	}
 	return db, nil
 }

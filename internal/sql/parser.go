@@ -47,6 +47,13 @@ func (p *parser) accept(kind string) bool {
 	return true
 }
 
+// New words like TEXT and KEY can also name existing tables and columns.
+// Match only their unquoted spellings in the relevant grammar positions.
+func (p *parser) acceptWord(word string) bool {
+	return p.tok.Kind == Identifier && len(p.tok.Text) == len(word) &&
+		asciiWord(p.tok.Text) == word && p.accept(Identifier)
+}
+
 func (p *parser) fail(message string) {
 	if p.err == nil {
 		p.err = &Error{p.tok.Pos, message}
@@ -65,6 +72,15 @@ func (p *parser) require(kind string) {
 
 func (p *parser) statement() Statement {
 	switch {
+	case p.acceptWord("EXPLAIN"):
+		// Check the next token first, so EXPLAIN can never nest.
+		switch p.tok.Kind {
+		case "SELECT", "UPDATE", "DELETE":
+			return Explain{Statement: p.statement()}
+		default:
+			p.expected("SELECT, UPDATE or DELETE after EXPLAIN")
+			return nil
+		}
 	case p.accept("CREATE"):
 		p.require("TABLE")
 		stmt := CreateTable{Table: p.name()}
@@ -99,7 +115,7 @@ func (p *parser) statement() Statement {
 		p.require("FROM")
 		return Delete{Table: p.name(), Where: p.where()}
 	default:
-		p.expected("CREATE, DROP, INSERT, SELECT, UPDATE or DELETE")
+		p.expected("CREATE, DROP, INSERT, SELECT, UPDATE, DELETE or EXPLAIN")
 		return nil
 	}
 }
@@ -186,15 +202,33 @@ func (p *parser) name() string {
 }
 
 func (p *parser) columnDef() ColumnDef {
-	name := p.name()
-	kind := schema.Type(p.tok.Kind)
-	switch kind {
-	case schema.String, schema.Int, schema.Bool:
-		p.next()
+	col := ColumnDef{Name: p.name()}
+	switch {
+	case p.accept("STRING"), p.acceptWord("TEXT"):
+		col.Type = schema.String
+	case p.accept("INT"), p.acceptWord("INTEGER"):
+		col.Type = schema.Int
+	case p.accept("BOOL"), p.acceptWord("BOOLEAN"):
+		col.Type = schema.Bool
 	default:
-		p.expected("STRING, INT or BOOL")
+		p.expected("STRING, TEXT, INT, INTEGER, BOOL or BOOLEAN")
 	}
-	return ColumnDef{Name: name, Type: kind}
+	// The two constraints may appear in either order, once each.
+	for p.err == nil {
+		switch {
+		case !col.PrimaryKey && p.acceptWord("PRIMARY"):
+			if !p.acceptWord("KEY") {
+				p.expected("KEY after PRIMARY")
+			}
+			col.PrimaryKey = true
+		case !col.NotNull && p.accept("NOT"):
+			p.require("NULL")
+			col.NotNull = true
+		default:
+			return col
+		}
+	}
+	return col
 }
 
 func (p *parser) assignment() Assignment {
@@ -218,8 +252,10 @@ func (p *parser) literal() Literal {
 		value = Literal{schema.Int, n}
 	case "TRUE", "FALSE":
 		value = Literal{schema.Bool, t.Kind == "TRUE"}
+	case "NULL":
+		value = Literal{}
 	default:
-		p.expected("string, integer, TRUE or FALSE")
+		p.expected("string, integer, TRUE, FALSE or NULL")
 		return Literal{}
 	}
 	p.next()

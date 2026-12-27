@@ -14,7 +14,7 @@ func (db *DB) recoverAndOpen() error {
 	if errors.Is(err, os.ErrNotExist) {
 		// A catalog without a log may mean the primary was lost. Do not
 		// silently attach those tables to a newly created empty database.
-		return db.openData(db.catalog.Len() == 0)
+		return db.openData(db.catalog.Len() == 0 && db.rowBytes == nil)
 	}
 	if err != nil {
 		return err

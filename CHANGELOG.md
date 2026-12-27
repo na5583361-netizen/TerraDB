@@ -2,9 +2,16 @@
 
 ## Unreleased
 
+### Phase 7 — SQL execution engine (v0.7.0)
+
+- Execute `CREATE TABLE`, `DROP TABLE`, `INSERT`, `SELECT`, `UPDATE` and `DELETE FROM` in the CLI. Results show column names, values and row counts. Existing key commands, `LEX` and `PARSE` retain their roles.
+- Added type aliases, a single-column `PRIMARY KEY`, `NOT NULL` and nullable SQL values. Name and type checks precede execution. Updates and deletions require a `WHERE` clause. Duplicate primary keys and invalid changes leave all rows intact.
+- Added `EXPLAIN` for reads, updates and deletions. Mandatory primary key equalities use a B+ tree. Other predicates use a table scan. `SELECT` can sort by several columns and limit results before projection.
+- Preserved the v1 log and Phase 5 schema format. The new `PATH-rows` snapshot stores rows and SQL constraints under the existing path lock. **Back up the closed database with both companion files when present.** See [storage and recovery](docs/storage-format.md), [SQL syntax](docs/sql-grammar.md), the [Japanese walkthrough](docs/learning/phase-07.md) and [verification notes](docs/phase-07-handoff.md).
+
 ### Phase 6 — SQL lexer, parser and abstract syntax trees (v0.6.0)
 
-- Added `LEX` for token positions and original spelling, and `PARSE` for a single JSON syntax tree. The parser handles `CREATE TABLE`, `DROP TABLE`, `INSERT`, `SELECT`, `UPDATE` and `DELETE`, with typed literals, comparisons, `IS NULL`, `IS NOT NULL`, parentheses and `AND` / `OR` precedence. `SELECT` also supports multiple `ORDER BY` columns and a non-negative `LIMIT`. SQL execution is planned for Phase 7.
+- Added `LEX` for token positions and original spelling, and `PARSE` for a single JSON syntax tree. The parser handles `CREATE TABLE`, `DROP TABLE`, `INSERT`, `SELECT`, `UPDATE` and `DELETE`, with typed literals, comparisons, `IS NULL`, `IS NOT NULL`, parentheses and `AND` / `OR` precedence. `SELECT` also supports multiple `ORDER BY` columns and a non-negative `LIMIT`.
 - Report the first lexical or syntax error with its line and Unicode column. Reject trailing statements, invalid UTF-8 and out-of-range integers. Neither command accesses the catalog or changes keys, schema snapshots or v1 files.
 - Added syntax tree, boundary, fuzz and CLI tests. CI exercises SQL inspection on Linux and Windows. See the [grammar](docs/sql-grammar.md), [Japanese walkthrough](docs/learning/phase-06.md) and [verification notes](docs/phase-06-handoff.md).
 

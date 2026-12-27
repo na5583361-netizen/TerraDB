@@ -14,7 +14,7 @@ func TestCatalogOwnsDefinitions(t *testing.T) {
 	if len(c.Names()) != 0 {
 		t.Fatal("nonempty initial catalog")
 	}
-	columns := []Column{{"名前", String}, {"ID", Int}, {"id", Bool}}
+	columns := []Column{{Name: "名前", Type: String}, {Name: "ID", Type: Int}, {Name: "id", Type: Bool}}
 	want := slices.Clone(columns)
 	for _, name := range []string{"利用者", "users", "Users", "が", "か\u3099"} {
 		if err := c.Register(Table{name, columns}); err != nil {
@@ -52,19 +52,19 @@ func TestCatalogOwnsDefinitions(t *testing.T) {
 
 func TestInvalidDefinitionIsNotRegistered(t *testing.T) {
 	var c Catalog
-	original := Table{"T", []Column{{"x", Int}}}
+	original := Table{"T", []Column{{Name: "x", Type: Int}}}
 	if err := c.Register(original); err != nil {
 		t.Fatal(err)
 	}
 	bad := []Table{
-		{"T", []Column{{"y", String}}},
+		{"T", []Column{{Name: "y", Type: String}}},
 		{"empty", nil},
-		{"dup", []Column{{"x", Int}, {"x", Bool}}},
-		{"unknown", []Column{{"x", "FLOAT"}}},
-		{"missing", []Column{{"x", ""}}},
+		{"dup", []Column{{Name: "x", Type: Int}, {Name: "x", Type: Bool}}},
+		{"unknown", []Column{{Name: "x", Type: "FLOAT"}}},
+		{"missing", []Column{{Name: "x", Type: ""}}},
 	}
 	for _, name := range []string{"", " ", "x y", "x:y", "1x", "！", "\u3099", "x\n", "\xff", strings.Repeat("名", 85) + "a"} {
-		bad = append(bad, Table{name, original.Columns}, Table{"Bad", []Column{{name, Int}}})
+		bad = append(bad, Table{name, original.Columns}, Table{"Bad", []Column{{Name: name, Type: Int}}})
 	}
 	for _, table := range bad {
 		if err := c.Register(table); !errors.Is(err, ErrInvalid) {
@@ -81,7 +81,7 @@ func TestCatalogLimits(t *testing.T) {
 	var c Catalog
 	cols := make([]Column, MaxColumns+1)
 	for i := range cols {
-		cols[i] = Column{fmt.Sprintf("_%d", i), Int}
+		cols[i] = Column{Name: fmt.Sprintf("_%d", i), Type: Int}
 	}
 	name := strings.Repeat("名", MaxNameBytes/3)
 	cols[0].Name = name
@@ -104,8 +104,8 @@ func TestCatalogLimits(t *testing.T) {
 func TestValidateRow(t *testing.T) {
 	var c Catalog
 	for _, table := range []Table{
-		{"測定", []Column{{"場所", String}, {"値", Int}, {"有効", Bool}}},
-		{"記録", []Column{{"場所", Int}, {"値", String}, {"有効", Bool}}},
+		{"測定", []Column{{Name: "場所", Type: String}, {Name: "値", Type: Int}, {Name: "有効", Type: Bool}}},
+		{"記録", []Column{{Name: "場所", Type: Int}, {Name: "値", Type: String}, {Name: "有効", Type: Bool}}},
 	} {
 		if err := c.Register(table); err != nil {
 			t.Fatal(err)
@@ -138,5 +138,37 @@ func TestValidateRow(t *testing.T) {
 		if err := c.ValidateRow("記録", values); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestColumnConstraintsAndDrop(t *testing.T) {
+	var c Catalog
+	id := Column{Name: "id", Type: Int, PrimaryKey: true}
+	second := Column{Name: "x", Type: String, PrimaryKey: true}
+	if err := c.Register(Table{"t", []Column{id, second}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("multiple keys: %v", err)
+	}
+	second.Nullable = true
+	if err := c.Register(Table{"t", []Column{second}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("nullable key: %v", err)
+	}
+	second.PrimaryKey = false
+	if err := c.Register(Table{"t", []Column{id, second}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ValidateRow("t", []any{int64(1), nil}); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range [][]any{{nil, ""}, {int64(1), true}} {
+		if !errors.Is(c.ValidateRow("t", row), ErrInvalid) {
+			t.Fatalf("accepted %#v", row)
+		}
+	}
+	staged := c.Clone()
+	if err := staged.Drop("t"); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(staged.Drop("t"), ErrInvalid) || staged.Len() != 0 || c.Len() != 1 {
+		t.Fatal("invalid staged drop")
 	}
 }

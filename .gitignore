@@ -49,3 +49,7 @@ go.work.sum
 # Schema snapshot and temporary files
 *-schema
 *-schema-*.tmp
+
+# SQL row snapshot and temporary files
+*-rows
+*-rows-*.tmp

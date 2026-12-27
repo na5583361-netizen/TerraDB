@@ -38,6 +38,8 @@ func TestLexerKinds(t *testing.T) {
 	}
 	for _, tt := range []struct{ text, kind string }{
 		{"_1", Identifier}, {"a\u0301", Identifier}, {"Select2", Identifier},
+		{"INTEGER", Identifier}, {"Text", Identifier}, {"boolean", Identifier},
+		{"PRIMARY", Identifier}, {"key", Identifier}, {"EXPLAIN", Identifier},
 		{"ſet", Identifier}, {"ınt", Identifier}, {"\"a\"\"b\"", Identifier},
 		{"''", String}, {"'a\\'", String}, {"'�;'' x'", String},
 		{"+001", Integer}, {"-9223372036854775808", Integer}, {"0", Integer},

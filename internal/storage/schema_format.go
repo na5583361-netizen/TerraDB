@@ -26,20 +26,26 @@ func encodeCatalog(c schema.Catalog) []byte {
 		return nil
 	}
 	buf := binary.LittleEndian.AppendUint16([]byte(schemaHeader), uint16(c.Len()))
+	for _, name := range c.Names() {
+		table, _ := c.Lookup(name)
+		buf = appendTable(buf, table)
+	}
+	return binary.LittleEndian.AppendUint32(buf, crc32.ChecksumIEEE(buf))
+}
+
+// This is the original Phase 5 layout. Extended column flags live in -rows.
+func appendTable(buf []byte, table schema.Table) []byte {
 	appendText := func(s string) {
 		buf = append(buf, byte(len(s)))
 		buf = append(buf, s...)
 	}
-	for _, name := range c.Names() {
-		table, _ := c.Lookup(name)
-		appendText(name)
-		buf = binary.LittleEndian.AppendUint16(buf, uint16(len(table.Columns)))
-		for _, col := range table.Columns {
-			appendText(col.Name)
-			appendText(string(col.Type))
-		}
+	appendText(table.Name)
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(len(table.Columns)))
+	for _, col := range table.Columns {
+		appendText(col.Name)
+		appendText(string(col.Type))
 	}
-	return binary.LittleEndian.AppendUint32(buf, crc32.ChecksumIEEE(buf))
+	return buf
 }
 
 func decodeCatalog(data []byte) (schema.Catalog, error) {

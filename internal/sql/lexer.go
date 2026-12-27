@@ -83,16 +83,21 @@ func decimalDigit(r rune) bool {
 	return '0' <= r && r <= '9'
 }
 
-func wordKind(text string) string {
+func asciiWord(text string) string {
 	// A Unicode case fold could turn a valid identifier such as ſet into SET.
-	if strings.IndexFunc(text, func(r rune) bool { return r > unicode.MaxASCII }) < 0 {
-		switch upper := strings.ToUpper(text); upper {
-		case "CREATE", "DROP", "TABLE", "INSERT", "INTO", "VALUES", "SELECT", "FROM",
-			"UPDATE", "SET", "DELETE", "WHERE", "STRING", "INT", "BOOL",
-			"TRUE", "FALSE", "AND", "OR", "IS", "NOT", "NULL",
-			"ORDER", "BY", "ASC", "DESC", "LIMIT":
-			return upper
-		}
+	if strings.IndexFunc(text, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
+		return ""
+	}
+	return strings.ToUpper(text)
+}
+
+func wordKind(text string) string {
+	switch upper := asciiWord(text); upper {
+	case "CREATE", "DROP", "TABLE", "INSERT", "INTO", "VALUES", "SELECT", "FROM",
+		"UPDATE", "SET", "DELETE", "WHERE", "STRING", "INT", "BOOL",
+		"TRUE", "FALSE", "AND", "OR", "IS", "NOT", "NULL",
+		"ORDER", "BY", "ASC", "DESC", "LIMIT":
+		return upper
 	}
 	return Identifier
 }

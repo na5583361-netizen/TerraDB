@@ -1,19 +1,28 @@
 # TerraDB の設計
 
-**Phase 6（v0.6.0）** では、SQL をトークンに分け、1 文の抽象構文木（AST）を構築する。SQL 解析はファイルや登録済みテーブルに依存しない。永続モードでは、Key-Value の本体を[保存形式 v1](storage-format.md) に保ち、テーブル定義を独立したファイルに保存する。メモリ上の B+ 木のリーフに、有効なキーと最新の `SET` の開始位置を保持する。すべての処理は 1 セッション内で順番に実行する。
+**Phase 7（v0.7.0）** では、SQL の抽象構文木（AST）を登録済みの表と照合し、実行計画に従って行を操作する。解析だけなら DB の参照は不要である。永続モードでは、Key-Value の本体を[保存形式 v1](storage-format.md) に保ち、テーブル定義を独立したファイルに保存する。メモリ上の B+ 木のリーフに、有効なキーと最新の `SET` の開始位置を保持する。すべての処理は 1 セッション内で順番に実行する。
 
 ## 処理の分担
 
 ```mermaid
 flowchart LR
     user["標準入力"] --> cli["cmd/terradb"]
-    cli -->|LEX と PARSE| lex["sql.Lexer"]
+    cli -->|SQL・LEX・PARSE| lex["sql.Lexer"]
     lex -->|LEX| tokens["位置とトークンを表示"]
-    lex -->|PARSE| parser["再帰下降パーサー"]
-    parser --> ast["AST を JSON で表示"]
-    cli -->|既存のデータ操作| db["storage.DB"]
+    lex -->|1 文| parser["再帰下降パーサー"]
+    parser -->|PARSE| ast["AST を JSON で表示"]
+    parser -->|実行する AST| exec["executor.Execute"]
+    exec -->|SELECT・UPDATE・DELETE| plan["列の解決・型検査・計画作成"]
+    plan -->|EXPLAIN| result["結果の表"]
+    plan -->|全件走査・主キー検索| run["条件評価・整列・件数制限・射影または変更"]
+    run --> result
+    run <-->|行| db["storage.DB"]
+    exec -->|CREATE・DROP・INSERT| db
+    db <-->|行と制約| rows[("PATH-rows")]
+    db --> pk["表ごとの主キー B+ 木"]
+    cli -->|既存のデータ操作| db
     db -->|テーブルの登録・参照・行検証| catalog["schema.Catalog"]
-    db -->|永続モードで DEFINE 成功時に置換| snapshot[("PATH-schema")]
+    db -->|表定義の保存・削除| snapshot[("PATH-schema")]
     snapshot -->|起動時に検証して復元| catalog
     db -->|ファイル利用時| index["B+ 木でキーから位置を取得"]
     index -->|GET・RANGE で指定位置から読む| disk[("形式 v1 のファイル")]
@@ -27,7 +36,10 @@ flowchart LR
 | 入口 | 担当する処理 |
 | --- | --- |
 | [main.go](../cmd/terradb/main.go) と [command.go](../cmd/terradb/command.go) | 起動オプション、入力上限、コマンド解析、応答。通常終了時もエラー時も DB を閉じる。 |
-| [cmd/terradb/sql.go](../cmd/terradb/sql.go) | SQL 入力の受け渡し、トークンと AST の表示。DB を引数に取らない。 |
+| [command_reader.go](../cmd/terradb/command_reader.go)・[sql.go](../cmd/terradb/sql.go)・[table.go](../cmd/terradb/table.go) | 複数行の表定義、解析・実行の選択、トークン・AST・結果の表の表示。 |
+| [executor/bind.go](../internal/executor/bind.go)・[plan.go](../internal/executor/plan.go) | 名前解決と型検査、条件式からの検索方法の選択、実行計画の表示。 |
+| [executor/executor.go](../internal/executor/executor.go) | 文の振り分け、候補の取得、条件評価、整列・件数制限・射影、変更後の行の組み立て。 |
+| [storage/rows.go](../internal/storage/rows.go)・[rows_format.go](../internal/storage/rows_format.go)・[snapshot.go](../internal/storage/snapshot.go) | 行と主キー索引、形式検証、定義と行で共有する一時ファイルの同期・照合・置換。 |
 | [sql/lexer.go](../internal/sql/lexer.go) | UTF-8 の字句解析と位置計算。 |
 | [sql/parser.go](../internal/sql/parser.go)、[condition.go](../internal/sql/condition.go)、[ast.go](../internal/sql/ast.go) | 文の種類、リスト、リテラル、条件式の解析と AST の表現。 |
 | [cmd/terradb/schema.go](../cmd/terradb/schema.go) | 列の指定と行の値を区切り、入力から型付きの値を得る。 |
@@ -42,15 +54,15 @@ flowchart LR
 
 ## SQL の解析と AST
 
-既存の `DELETE key` と SQL の `DELETE FROM 表` は先頭の語が同じである。CLI で SQL を扱うときは `LEX` または `PARSE` で明示する。`cutWord` がコマンド名と直後の区切り空白を取り除き、SQL 本文を渡す。引用符の中の空白を壊さないよう、SQL 本文は空白で分割しない。ファイルモードの起動時には従来どおり DB を開く。解析だけを試す場合は `-db :memory:` で起動できる。
+既存の `DELETE key` と SQL の `DELETE FROM 表` は先頭の語が同じである。CLI は引数が 1 語なら従来のキー削除として扱う。`DELETE FROM` だけならキー `FROM` を削除する。続きがあり先頭トークンが `FROM` なら SQL として処理する。`SQL` を先頭に付けると必ず SQL として解析する。`LEX` と `PARSE` は従来どおり解析だけを行う。引用符の中の空白を壊さないよう、SQL 本文は空白で分割しない。ファイルモードの起動時には従来どおり DB を開く。解析だけを試す場合は `-db :memory:` で起動できる。
 
-[SQL 文法](sql-grammar.md)に、6 文種の構文規則、リテラルの表記、演算子の優先順位と上限をまとめた。識別子の検証は `schema.ValidName` を通じて [Phase 5 の名前の規則](#テーブル定義と行の型検証)を共有する。`IS NULL` と `IS NOT NULL` は条件として認識する。既存の 3 型と `VALIDATE` の規則は維持している。
+[SQL 文法](sql-grammar.md)に、6 文種と `EXPLAIN` の構文規則、リテラルの表記、演算子の優先順位と上限をまとめた。識別子の検証は `schema.ValidName` を通じて [Phase 5 の名前の規則](#テーブル定義と行の型検証)を共有する。`IS NULL` と `IS NOT NULL` は条件として認識する。`NULL` リテラルは `Literal` のゼロ値で表す。`INTEGER`、`TEXT`、`BOOLEAN` と `PRIMARY KEY`、`EXPLAIN` は旧来の識別子を保つため構文上の位置で判断する。
 
 ### 字句解析と構文解析の分担
 
-1. `Lexer.Next` は Unicode 空白を読み飛ばし、種類・原文・開始位置を持つ `Token` を返す。`>=` などの複合演算子と、引用符内の区切り文字を 1 トークンにまとめる。位置は SQL 本文の先頭から 0 始まりのバイト数と、1 始まりの行・桁（Unicode コードポイント単位）。LF で改行し、タブも結合記号も 1 桁に数える。Go の API は複数行も読める。CLI では 1 行ごとに解析する。
+1. `Lexer.Next` は Unicode 空白を読み飛ばし、種類・原文・開始位置を持つ `Token` を返す。`>=` などの複合演算子と、引用符内の区切り文字を 1 トークンにまとめる。位置は SQL 本文の先頭から 0 始まりのバイト数と、1 始まりの行・桁（Unicode コードポイント単位）。LF で改行し、タブも結合記号も 1 桁に数える。Go の API は複数行も読める。CLI は通常 1 行単位で、実行する `CREATE TABLE` に限って先頭行が `(` または `,` で終わると列定義を続けて読む。未完の定義の中で `SET` や `DELETE` を別の書き込みとして実行しない。
 2. `Parse` は 1 トークンだけ先読みし、先頭のキーワードから文の規則を選ぶ。`accept` は一致した場合だけ進み、`require` は不一致をエラーにする。`WHERE` は再帰下降で読み、優先順位は高い順に比較・NULL 判定、`AND`、`OR` となる。同順位の演算子は左結合で、括弧の中では `disjunction` から読み直す。入力を戻す必要がない。
-3. `Statement` の具体型は `CreateTable`、`DropTable`、`Insert`、`Select`、`Update`、`Delete`。列、値、代入はスライスで入力順を保つ。`Select.Columns` が `["*"]` のときは全列、`Insert.Columns` が `nil` のときは列指定なしを表す。`Where` は省略時に `nil`、指定時に `Comparison`、`NullTest` または左右の子を持つ `Logical` となる。JSON は CLI での表示用であり、AST はファイルに保存しない。
+3. `Statement` の具体型は `CreateTable`、`DropTable`、`Insert`、`Select`、`Update`、`Delete`、`Explain`。`Explain` は計画を求める 1 文を内包する。列、値、代入はスライスで入力順を保つ。`Select.Columns` が `["*"]` のときは全列、`Insert.Columns` が `nil` のときは列指定なしを表す。`Where` は省略時に `nil`、指定時に `Comparison`、`NullTest` または左右の子を持つ `Logical` となる。JSON は CLI での表示用であり、AST はファイルに保存しない。
 4. `Parse` は省略可能なセミコロンの後に `EOF` を確認する。余分な入力や不正な UTF-8 があれば、最初の `*sql.Error` だけを返して AST を破棄する。CLI は `ERR` を表示して次の行を待ち、出力先の障害では従来どおり終了する。
 
 `selectStatement` は表名に続いて `WHERE`、`ORDER BY`、`LIMIT` の順に各句を 1 回ずつ調べる。順番が逆の句や重複した句は未消費のまま残るため、末尾の検査で拒否できる。`Select.OrderBy` は列ごとの方向を持つ `[]OrderTerm` で、指定順を保持する。`Limit` は `*int64` とし、句の省略を `nil`、`LIMIT 0` を 0 へのポインタで表す。
@@ -59,7 +71,22 @@ flowchart LR
 
 各リストの長さはスキーマの列数上限と同じ 1〜256 項目。`WHERE` の括弧の入れ子は 32 階層、比較と NULL 判定は合計 256 個までとし、再帰呼び出しと括弧のない長い論理式の木の深さをそれぞれ制限する。解析時間は入力長に対して線形で、パーサーはトークン列全体を保持しない。`LEX` は字句エラー時の途中出力を避けるため表示前に列全体を保持する。記号だけの長い入力でも領域を制限できるよう、`EOF` を除き 20,000 トークンまでとする。CLI 全体の 1 行 17 MiB の上限に加え、Go から直接渡した SQL 本文も `Lexer.Next` で 17 MiB を超えていれば読み取り前に拒否する。
 
-構文が正しければ、未登録の表や列、重複した列名、指定列と値の個数の不一致、登録済みの型との不一致があっても AST を返す。例えば `INSERT INTO t (a, b) VALUES (1)` の 2 列と 1 値はそのまま残る。名前解決、意味の検証、条件の評価と行の読み書きは Phase 7 の範囲とする。Phase 5 の `DEFINE` と `VALIDATE` は引き続き定義と行を検証する。
+構文が正しければ、未登録の表や列、重複した列名、指定列と値の個数の不一致、登録済みの型との不一致があっても AST を返す。例えば `INSERT INTO t (a, b) VALUES (1)` の 2 列と 1 値はそのまま残る。`executor.Execute` がこの AST を受け取った時点で、列数の誤りを検出する。
+
+## SQL の実行計画と行の操作
+
+`CREATE TABLE` と `DROP TABLE` は定義の登録と削除を行う。`INSERT` は列名の並びを定義順に解決し、指定されなかった項目に `nil` を置いて 1 行を検証する。列を指定しない形式ではすべての値が必要になる。表を検索する `SELECT`、`UPDATE`、`DELETE` は次の計画と処理を共有する。
+
+1. **意味解析**　`bindTable` は表定義を取得し、列名から位置への対応を作る。`resolveList` が取得・並べ替え・代入などの各リスト内の重複を検出する。`bindCondition` は条件の両枝をたどって列と型を検証し、行を受け取って一致を返す関数を作る。空の表、`LIMIT 0`、短絡評価される枝でも誤った列や型は拒否する。不用意な一括変更を避けるため、`UPDATE` と `DELETE` の実行・計画には `WHERE` が必要になる。
+2. **候補の選択**　`primaryMatch` は単独または `AND` で必須となる主キーと非 NULL 値の等価比較を 1 個探す。`id = 1 AND (age >= 21 OR age IS NULL)` なら `PrimaryKeyLookup` で候補を最大 1 行に絞れる。`id = 1 OR age >= 21` では別の ID も一致し得るので `TableScan` を使う。どちらの経路も `Filter` で条件全体を評価する。`EXPLAIN` は同じ `buildPlan` を通り、行を取得する前に計画を返す。データ依存の主キー重複までは検査しない。
+3. **条件と結果**　比較に `NULL` が含まれると結果は不明となり、`WHERE` は真の行だけを残す。`IS NULL` と `IS NOT NULL` は値の有無を直接調べる。論理演算が `AND` と `OR` に限られるため、各部分式が真かどうかで通過を決められる。一般の `NOT` に拡張する際には偽と不明を区別する必要がある。`SELECT` は該当位置を複数列で安定ソートし、`LIMIT` を適用してから出力列を取り出す。取得列にない列でも整列できる。`NULL` は昇順で先頭、降順で末尾。全キー同値なら挿入順を保つ。
+4. **変更の公開**　`UPDATE` と `DELETE` は変更前の行で対象位置を決定する。コピー上で変更をすべて組み立て、`ReplaceRows` が型・制約・容量を検証し、新しい索引を作る。複数行の主キーが衝突しても全行が元のまま残る。永続モードでは[行ファイル](storage-format.md#sql-行ファイル)の保存に成功してから、行と索引を一緒に切り替える。成功時の件数は条件に合った行数で、同じ値への更新も 1 行と数える。
+
+### 主キー検索の計算量
+
+テーブルごとの `bptree.Tree[int]` は主キーを挿入順のスライスの位置に対応付ける。文字列は元のバイト列、真偽値は 0 または 1 の 1 バイト、整数は符号ビットを反転した 8 バイトのビッグエンディアンとして比較順をそろえる。各木には 1 種類の型だけが入る。これらのキーや行位置はディスクに書き込まない。位置は削除で変わるため、変更時と再起動時に索引を構築し直す。
+
+列数と値の比較コストを固定した場合、主キーの完全一致検索は O(log n)、全件走査は O(n)。`SELECT` の主キー検索では該当行だけをコピーする。書き込み時には主キーで 1 行を特定できても表のコピーと再検証が発生し、主キー索引の再構築は O(n log n) となる。全表の行と検証用のファイル内容がメモリに常駐し、永続モードでは行を変更するたびに行ファイル全体を置換する。これは小規模な表で検証・復旧を単純にする選択で、トランザクションや WAL は含まない。
 
 ## テーブル定義と行の型検証
 
@@ -75,15 +102,15 @@ flowchart LR
 | `INT` | 任意の符号と ASCII の十進数字。先頭の 0 を許す。範囲は −9,223,372,036,854,775,808〜9,223,372,036,854,775,807 | `int64`。OS によらず同じ範囲 |
 | `BOOL` | `true` または `false` | `bool` |
 
-`VALIDATE` は表の存在、列数、各位置の型を確認する。省略・余分な値・NULL・暗黙変換を許さず、行自体は保存しない。既存の `SET` は引用符を含む値を従来どおり文字列として扱う。SQL リテラルの表記は [SQL 文法](sql-grammar.md)に従う。
+SQL の `CREATE TABLE` では `PRIMARY KEY` または `NOT NULL` を指定した列だけを必須とし、`DEFINE` では全列を必須とする。`DESCRIBE` で主キーには `PRIMARY KEY`、省略可能な列には `NULL` を添える。`VALIDATE` は表の存在、列数、各位置の型を確認する。省略・余分な値・NULL・暗黙変換を許さず、行自体は保存しない。既存の `SET` は引用符を含む値を従来どおり文字列として扱う。SQL リテラルの表記は [SQL 文法](sql-grammar.md)に従う。
 
 ### 定義を公開する順序
 
-形式 v1 のどのキーも既存の利用者が使える。管理用のキーを予約すると同名の値と衝突し、旧版での列挙や整理にも影響する。このため DB 本体と同じパスロックの下で、定義だけを [`PATH-schema`](storage-format.md#スキーマファイル) に保存する。B+ 木、`KEYS`、`RANGE`、`COUNT`、`STATS` は従来どおり Key-Value だけを扱う。
+形式 v1 のどのキーも既存の利用者が使える。管理用のキーを予約すると同名の値と衝突し、旧版での列挙や整理にも影響する。このため DB 本体と同じパスロックの下で、従来の名前と型を [`PATH-schema`](storage-format.md#スキーマファイル) に保存し、行と追加制約には `PATH-rows` を使う。Key-Value の B+ 木、`KEYS`、`RANGE`、`COUNT`、`STATS` は従来どおり Key-Value だけを扱う。
 
 1. `DefineTable` はカタログのマップを複製し、候補に対して `Register` を呼ぶ。入力エラーならファイルや登録済み定義を変更せず `ERR` を返す。メモリ専用時は成功した候補をそのセッションだけで使う。
 2. 永続モードでは候補全体を一時ファイルに書いて同期し、長さと全バイトを照合して閉じる。保存先の内容が現在の定義と一致することを確認し、同じディレクトリで置換する。Linux では親ディレクトリも同期する。成功後にメモリ上の定義を切り替える。定義追加のたびに全体を書き直す代わりに、複数レコードにまたがる更新やスキーマ専用の整理処理を省ける。
-3. 保存エラー時は以降の書き込みを止める。置換直後に中断した場合、再起動後には新しい定義が見える可能性がある。`Open` は本体の作成・復旧より前にスキーマの CRC32 と全定義を検証する。`COMPACT` は本体だけを置換し、定義には触れない。
+3. 保存エラー時は以降の書き込みを止める。置換直後に中断した場合、再起動後には新しい定義が見える可能性がある。`Open` は本体の作成・復旧より前にスキーマの CRC32 と全定義を検証する。`COMPACT` は本体だけを置換し、定義や行には触れない。2 ファイルにまたがる表の作成・削除では、[中断時の手順](storage-format.md#表の作成削除が中断したとき)に従いカタログ内の対象表の有無で行と制約を復元する。
 
 ## B+ 木を使う理由
 
@@ -133,8 +160,8 @@ flowchart TD
 
 ## 統計の意味と制約
 
-`STATS` は総レコード数から有効キー数を引いて不要件数を求める。上書きされた SET、削除済みの SET、削除記録が含まれる。ファイルサイズは `Stat().Size()` による論理バイト数で、スキーマ、ロック、一時ファイルを含めない。前後のサイズは現在のセッションの直近の成功時に限り、再起動時は 0 に戻る。メモリ専用時は有効キー数だけを報告し、ほかは 0、`COMPACT` はエラーで入力を継続する。
+`STATS` は総レコード数から有効キー数を引いて不要件数を求める。上書きされた SET、削除済みの SET、削除記録が含まれる。ファイルサイズは `Stat().Size()` による論理バイト数で、スキーマ、SQL 行、ロック、一時ファイルを含めない。前後のサイズは現在のセッションの直近の成功時に限り、再起動時は 0 に戻る。メモリ専用時は有効キー数だけを報告し、ほかは 0、`COMPACT` はエラーで入力を継続する。
 
 整理中は新しいファイルの空き領域、検証中の索引やレコードのメモリが必要になる。旧データに対するハードリンクはその内容を複製しない。整理後もバックアップや記憶装置からの完全な消去は保証しない。
 
-[Phase 6 の学習資料](learning/phase-06.md) · [Phase 6 の検証結果と引き継ぎ](phase-06-handoff.md) · [ロードマップ](roadmap.md)
+[Phase 7 の学習資料](learning/phase-07.md) · [Phase 7 の検証結果と引き継ぎ](phase-07-handoff.md) · [ロードマップ](roadmap.md)
