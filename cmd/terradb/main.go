@@ -13,6 +13,8 @@ import (
 	"github.com/na5583361-netizen/TerraDB/internal/storage"
 )
 
+const version = "TerraDB v0.10.0"
+
 func main() {
 	path := flag.String("db", "terradb.db", "database file or :memory: for a temporary session")
 	flag.Parse()
@@ -27,6 +29,10 @@ func main() {
 }
 
 func start(path string, in io.Reader, out io.Writer) error {
+	return withDB(path, func(db *storage.DB) error { return run(db, in, out) })
+}
+
+func withDB(path string, use func(*storage.DB) error) error {
 	db := new(storage.DB)
 	if path != ":memory:" {
 		var err error
@@ -35,7 +41,7 @@ func start(path string, in io.Reader, out io.Writer) error {
 			return err
 		}
 	}
-	err := run(db, in, out)
+	err := use(db)
 	return errors.Join(err, db.Close())
 }
 
@@ -74,31 +80,36 @@ func readCommand(reader *bufio.Reader) (string, error) {
 }
 
 func run(db *storage.DB, in io.Reader, out io.Writer) error {
-	if _, err := fmt.Fprintln(out, "TerraDB v0.9.0"); err != nil {
-		return err
-	}
-
 	session := executor.NewSession(db)
 	defer session.Close() // Discard an open transaction on EXIT, EOF or I/O failure.
+	return runCommands(in, out, false, func(line string) (bool, error) {
+		return execute(session, line, out)
+	})
+}
+
+func runCommands(in io.Reader, out io.Writer, stopOnError bool, send func(string) (bool, error)) error {
+	if _, err := fmt.Fprintln(out, version); err != nil {
+		return err
+	}
 	reader := commandReader{reader: bufio.NewReader(in)}
 	for {
 		line, err := reader.next()
 		if err == io.EOF {
 			return nil
 		}
-		if errors.Is(err, errLineTooLong) {
-			if _, err := fmt.Fprintln(out, "ERR", err); err != nil {
-				return err
+		var exit bool
+		switch err {
+		case errLineTooLong:
+			err = rejection(err.Error())
+		case nil:
+			if strings.TrimSpace(line) == "" {
+				continue
 			}
-			continue
+			exit, err = send(line)
 		}
-		if err != nil {
-			return err
+		if _, rejected := err.(rejection); rejected && !stopOnError {
+			_, err = fmt.Fprintln(out, err)
 		}
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		exit, err := execute(session, line, out)
 		if exit || err != nil {
 			return err
 		}
