@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/na5583361-netizen/TerraDB/internal/executor"
 	"github.com/na5583361-netizen/TerraDB/internal/schema"
 	"github.com/na5583361-netizen/TerraDB/internal/storage"
 )
@@ -35,7 +36,13 @@ SQL statement   Execute one statement (the SQL prefix is optional)
                 SELECT supports WHERE, ORDER BY and LIMIT
                 UPDATE and DELETE FROM require WHERE
                 INSERT, UPDATE and DELETE FROM return OK and the affected row count
+                Each statement commits automatically unless you use BEGIN
 EXPLAIN sql     Show a SELECT, UPDATE or DELETE plan without executing it
+BEGIN           Start a transaction for INSERT, UPDATE and DELETE FROM
+                SELECT sees your pending changes
+                SET, DELETE key, DEFINE, CREATE, DROP and COMPACT are blocked
+COMMIT          Save all pending row changes together
+ROLLBACK        Discard all pending row changes (also on EXIT or EOF)
 HELP            Show this help
 EXIT            End the session`
 
@@ -50,13 +57,14 @@ func cutWord(s string) (word, rest string) {
 }
 
 // Command errors are replies, so the next line can still be processed.
-func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) {
+func execute(session *executor.Session, line string, out io.Writer) (exit bool, err error) {
+	db := session.DB()
 	reply := func(text string) (bool, error) {
 		_, err := fmt.Fprintln(out, text)
 		return false, err
 	}
-	schemaReply := func(text string, err error) (bool, error) {
-		if errors.Is(err, schema.ErrInvalid) {
+	dbReply := func(text string, err error) (bool, error) {
+		if errors.Is(err, schema.ErrInvalid) || errors.Is(err, storage.ErrTransaction) {
 			return reply("ERR " + err.Error())
 		}
 		if err != nil {
@@ -72,13 +80,11 @@ func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) 
 		if value == "" {
 			return reply("ERR usage: SET key value")
 		}
-		if err := db.Set(key, value); err != nil {
-			if errors.Is(err, storage.ErrInvalidRecord) {
-				return reply("ERR " + err.Error())
-			}
-			return false, err
+		err := db.Set(key, value)
+		if errors.Is(err, storage.ErrInvalidRecord) {
+			return reply("ERR " + err.Error())
 		}
-		return reply("OK")
+		return dbReply("OK", err)
 	case "GET":
 		if key == "" || value != "" {
 			return reply("ERR usage: GET key")
@@ -94,19 +100,16 @@ func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) 
 	case "DELETE":
 		// A single argument is always a key, including the key FROM.
 		if value != "" && firstSQLToken(args) == "FROM" {
-			return false, executeSQL(db, line, out)
+			return false, executeSQL(session, line, out)
 		}
 		if key == "" || value != "" {
 			return reply("ERR usage: DELETE key")
 		}
 		deleted, err := db.Delete(key)
-		if err != nil {
-			return false, err
+		if !deleted {
+			return dbReply("NOT FOUND", err)
 		}
-		if deleted {
-			return reply("OK")
-		}
-		return reply("NOT FOUND")
+		return dbReply("OK", err)
 	case "EXISTS":
 		if key == "" || value != "" {
 			return reply("ERR usage: EXISTS key")
@@ -158,13 +161,11 @@ func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) 
 		if args != "" {
 			return reply("ERR usage: COMPACT")
 		}
-		if err := db.Compact(); err != nil {
-			if errors.Is(err, storage.ErrInMemory) {
-				return reply("ERR COMPACT requires a database file")
-			}
-			return false, err
+		err := db.Compact()
+		if errors.Is(err, storage.ErrInMemory) {
+			return reply("ERR COMPACT requires a database file")
 		}
-		return reply("OK")
+		return dbReply("OK", err)
 	case "DEFINE":
 		if key == "" || value == "" {
 			return reply("ERR usage: DEFINE table name:TYPE [name:TYPE ...]")
@@ -173,7 +174,7 @@ func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) 
 		if err != nil {
 			return reply("ERR " + err.Error())
 		}
-		return schemaReply("OK", db.DefineTable(schema.Table{Name: key, Columns: cols}))
+		return dbReply("OK", db.DefineTable(schema.Table{Name: key, Columns: cols}))
 	case "TABLES":
 		if args != "" {
 			return reply("ERR usage: TABLES")
@@ -189,7 +190,7 @@ func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) 
 		}
 		table, err := db.DescribeTable(key)
 		if err != nil {
-			return schemaReply("", err)
+			return dbReply("", err)
 		}
 		lines := make([]string, len(table.Columns))
 		for i, col := range table.Columns {
@@ -209,13 +210,13 @@ func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) 
 		if err != nil {
 			return reply("ERR " + err.Error())
 		}
-		return schemaReply("OK", db.ValidateRow(key, values))
+		return dbReply("OK", db.ValidateRow(key, values))
 	case "LEX", "PARSE":
 		return false, inspectSQL(command, args, out)
 	case "SQL":
-		return false, executeSQL(db, args, out)
+		return false, executeSQL(session, args, out)
 	case "EXPLAIN":
-		return false, executeSQL(db, line, out)
+		return false, executeSQL(session, line, out)
 	case "HELP":
 		if args != "" {
 			return reply("ERR usage: HELP")
@@ -229,8 +230,8 @@ func execute(db *storage.DB, line string, out io.Writer) (exit bool, err error) 
 	default:
 		// SQL does not need a space before punctuation, as in SELECT*.
 		switch firstSQLToken(line) {
-		case "CREATE", "DROP", "INSERT", "SELECT", "UPDATE":
-			return false, executeSQL(db, line, out)
+		case "CREATE", "DROP", "INSERT", "SELECT", "UPDATE", "BEGIN", "COMMIT", "ROLLBACK":
+			return false, executeSQL(session, line, out)
 		}
 		return reply("ERR unknown command. Try HELP")
 	}

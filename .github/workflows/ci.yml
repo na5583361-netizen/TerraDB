@@ -29,6 +29,9 @@ jobs:
           fi
       - run: go vet ./...
       - run: go test ./...
+      - name: Check for data races
+        if: runner.os == 'Linux'
+        run: go test -race -count=1 ./...
       - run: go build ./...
       - name: Verify CLI persistence, ranges and compaction across three processes
         shell: bash
@@ -91,3 +94,25 @@ jobs:
           [[ "$third" == *$'\nname\n------\nTakuya\n(1 row)\nOK' ]]
           fourth=$(printf '%s\n' 'TABLES' 'GET users' | go run ./cmd/terradb -db "$db")
           [[ "$fourth" == *$'\n(empty)\nuser' ]]
+      - name: Check commit, rollback and unfinished work across restarts
+        shell: bash
+        run: |
+          dir=$(mktemp -d)
+          db="$dir/tx.db"
+          first=$(go run ./cmd/terradb -db "$db" <<'SQL'
+          CREATE TABLE t (id INT PRIMARY KEY, n INT NOT NULL);
+          BEGIN;
+          INSERT INTO t VALUES (1,10);
+          INSERT INTO t VALUES (2,20);
+          COMMIT;
+          BEGIN;
+          UPDATE t SET n=9 WHERE id>=1;
+          SELECT n FROM t WHERE id=2;
+          ROLLBACK;
+          BEGIN;
+          DELETE FROM t WHERE id=1;
+          SQL
+          )
+          [[ "$first" == *$'\nOK\nOK\nOK 1\nOK 1\nOK\nOK\nOK 2\nn\n-\n9\n(1 row)\nOK\nOK\nOK 1' ]]
+          second=$(printf '%s\n' 'SELECT n FROM t ORDER BY id;' | go run ./cmd/terradb -db "$db")
+          [[ "$second" == *$'\nn\n--\n10\n20\n(2 rows)' ]]

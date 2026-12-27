@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/na5583361-netizen/TerraDB/internal/executor"
 	"github.com/na5583361-netizen/TerraDB/internal/storage"
 )
 
@@ -222,7 +223,7 @@ func TestSQLIOErrorsStopSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	if _, err := execute(&db, "CREATE TABLE t (n INT)", &out); !errors.Is(err, os.ErrClosed) || out.Len() != 0 {
+	if _, err := execute(executor.NewSession(&db), "CREATE TABLE t (n INT)", &out); !errors.Is(err, os.ErrClosed) || out.Len() != 0 {
 		t.Fatalf("closed DB produced reply %q and error %v", out.String(), err)
 	}
 
