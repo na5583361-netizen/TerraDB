@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/na5583361-netizen/TerraDB/internal/storage"
@@ -131,4 +134,64 @@ func TestTCPExitReleasesWriterBeforeReply(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Use in-memory connections so synctest can detect a leaked goroutine or
+// deadlock without sampling process-wide goroutine counts.
+type pipeListener struct {
+	pending chan net.Conn
+	once    sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	c, ok := <-l.pending
+	if !ok {
+		return nil, net.ErrClosed
+	}
+	return c, nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.pending) })
+	return nil
+}
+
+func TestTCPShutdownJoinsWorkers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db := new(storage.DB)
+		defer db.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ln := &pipeListener{pending: make(chan net.Conn, 2)}
+		idle, a := net.Pipe()
+		blocked, b := net.Pipe()
+		defer idle.Close()
+		defer blocked.Close()
+		ln.pending <- a
+		ln.pending <- b
+		done := make(chan error, 1)
+		go func() { done <- serve(ctx, ln, db, time.Hour) }()
+		if err := wire.Write(blocked, wire.Request, []byte("BEGIN")); err != nil {
+			t.Fatal(err)
+		}
+		// One worker is waiting for input and one is waiting to send OK.
+		synctest.Wait()
+		if err := db.Set("a", "v"); !errors.Is(err, storage.ErrTransaction) {
+			t.Fatalf("missing writer: %v", err)
+		}
+		start := time.Now()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(start) != 0 {
+			t.Fatal("shutdown waited for a socket deadline")
+		}
+		if err := db.Set("a", "v"); err != nil {
+			t.Fatal(err)
+		}
+		expectDisconnect(t, idle)
+		expectDisconnect(t, blocked)
+	})
 }
