@@ -15,7 +15,7 @@ type table struct {
 	positions map[string]int
 }
 
-func bindTable(db *storage.DB, name string) (table, error) {
+func bindTable(db storage.View, name string) (table, error) {
 	t, err := db.DescribeTable(name)
 	if err != nil {
 		return table{}, err

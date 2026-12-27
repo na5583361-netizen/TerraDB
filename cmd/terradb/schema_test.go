@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/na5583361-netizen/TerraDB/internal/executor"
 	"github.com/na5583361-netizen/TerraDB/internal/schema"
 	"github.com/na5583361-netizen/TerraDB/internal/storage"
 )
@@ -144,7 +145,7 @@ func TestSchemaIOErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	if _, err := execute(&db, "DEFINE t n:INT", &out); !errors.Is(err, os.ErrClosed) || out.Len() != 0 {
+	if _, err := execute(executor.NewSession(&db), "DEFINE t n:INT", &out); !errors.Is(err, os.ErrClosed) || out.Len() != 0 {
 		t.Fatalf("unexpected command reply %q or error %v for closed DB", out.String(), err)
 	}
 

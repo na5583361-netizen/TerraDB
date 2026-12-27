@@ -97,26 +97,19 @@ func cloneRows(rows [][]any) [][]any {
 }
 
 // Rows gives the caller a private, mutable snapshot in insertion order.
-func (db *DB) Rows(name string) ([][]any, error) {
-	if db.writeErr != nil {
-		return nil, db.writeErr
-	}
-	if _, err := db.DescribeTable(name); err != nil {
+func (v View) Rows(name string) ([][]any, error) {
+	if _, err := v.DescribeTable(name); err != nil {
 		return nil, err
 	}
-	if group := db.rows[name]; group != nil {
+	if group := v.rows[name]; group != nil {
 		return cloneRows(group.values), nil
 	}
 	return nil, nil
 }
 
-// LookupPrimary copies only the matching row. Its position remains valid until
-// the next write to this table. DB operations are sequential.
-func (db *DB) LookupPrimary(name string, value any) (int, []any, bool, error) {
-	if db.writeErr != nil {
-		return 0, nil, false, db.writeErr
-	}
-	t, err := db.DescribeTable(name)
+// LookupPrimary copies only the matching row. The position belongs to this view.
+func (v View) LookupPrimary(name string, value any) (int, []any, bool, error) {
+	t, err := v.DescribeTable(name)
 	if err != nil {
 		return 0, nil, false, err
 	}
@@ -127,7 +120,7 @@ func (db *DB) LookupPrimary(name string, value any) (int, []any, bool, error) {
 	if err := t.Columns[key].Validate(value); err != nil {
 		return 0, nil, false, err
 	}
-	group := db.rows[name]
+	group := v.rows[name]
 	i, ok := group.primary.Get(indexKey(value))
 	if !ok {
 		return 0, nil, false, nil
@@ -135,49 +128,46 @@ func (db *DB) LookupPrimary(name string, value any) (int, []any, bool, error) {
 	return i, slices.Clone(group.values[i]), true, nil
 }
 
-// ReplaceRows validates the entire candidate, including primary key uniqueness,
-// before any write. Both the rows and the index switch together on success.
-func (db *DB) ReplaceRows(name string, values [][]any) error {
-	if db.writeErr != nil {
-		return db.writeErr
+// Rows and LookupPrimary are single-operation reads of committed data.
+func (db *DB) Rows(name string) ([][]any, error) {
+	v, err := db.View()
+	if err != nil {
+		return nil, err
 	}
-	t, err := db.DescribeTable(name)
+	return v.Rows(name)
+}
+
+func (db *DB) LookupPrimary(name string, value any) (int, []any, bool, error) {
+	v, err := db.View()
+	if err != nil {
+		return 0, nil, false, err
+	}
+	return v.LookupPrimary(name, value)
+}
+
+// ReplaceRows is the autocommit form of Tx.ReplaceRows.
+func (db *DB) ReplaceRows(name string, values [][]any) error {
+	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
-	var group *tableRows
-	if len(values) > 0 || hasFlags(t) {
-		group = &tableRows{table: t, values: values}
-	}
-	next := db.rows.with(t.Name, group)
-	if err := next.checkSize(); err != nil {
+	if err := tx.ReplaceRows(name, values); err != nil {
+		tx.Rollback()
 		return err
 	}
-	if group != nil {
-		if err := group.validateAndIndex(); err != nil {
-			return err
-		}
-		group.values = cloneRows(values)
-	}
-	if db.file != nil {
-		if err := checkSnapshot(db.path+schemaSuffix, maxSchemaSize, encodeCatalog(db.catalog)); err != nil {
-			db.writeErr = err
-			return err
-		}
-		if err := db.saveRows(next, ""); err != nil {
-			return err
-		}
-	}
-	db.rows = next
-	return nil
+	return tx.Commit()
 }
 
 func (db *DB) saveRows(set rowSet, pending string) error {
+	return db.saveRowsWith(set, pending, os.Rename)
+}
+
+func (db *DB) saveRowsWith(set rowSet, pending string, replace func(string, string) error) error {
 	next := encodeRows(set, pending)
 	if next == nil && db.rowBytes == nil {
-		return nil
+		return checkSnapshot(db.path+rowsSuffix, maxRowsSize, nil)
 	}
-	if err := saveSnapshot(db.path+rowsSuffix, maxRowsSize, db.rowBytes, next, os.Rename); err != nil {
+	if err := saveSnapshot(db.path+rowsSuffix, maxRowsSize, db.rowBytes, next, replace); err != nil {
 		db.writeErr = fmt.Errorf("save rows: %w", err)
 		return db.writeErr
 	}

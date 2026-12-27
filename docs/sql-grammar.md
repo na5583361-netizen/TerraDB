@@ -1,4 +1,4 @@
-# TerraDB v0.7.0 の SQL 文法
+# TerraDB v0.8.0 の SQL 文法
 
 CLI に SQL を直接入力するか、先頭に `SQL` を付けて 1 文ずつ実行します。`DELETE FROM users WHERE id = 1` は表の行を削除します。引数が 1 個の `DELETE key` は従来どおりキーを削除するため、**`DELETE FROM` だけを入力すると `FROM` というキーが削除されます**。
 
@@ -64,7 +64,8 @@ flowchart TD
 二重引用符で囲んだ記号やキーワードは入力中に現れるものです。`[ ]` は省略可能、`{ }` は 0 回以上の繰り返し、`|` は選択、引用符の外の `( )` は規則のグループを表します。`EOF` は入力の終端です。`LEX`、`PARSE`、先頭に付ける `SQL` は CLI のコマンドなので SQL 本文には含めません。
 
 ```text
-statement   = (create | drop | insert | select | update | delete | explain) [";"] EOF
+statement   = (create | drop | insert | select | update | delete | explain | transaction) [";"] EOF
+transaction = "BEGIN" | "COMMIT" | "ROLLBACK"
 explain     = "EXPLAIN" (select | update | delete)
 create      = "CREATE" "TABLE" name "(" column {"," column} ")"
 column      = name type [primary [notNull] | notNull [primary]]
@@ -96,14 +97,20 @@ digit       = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
 
 | 対象 | 規則 |
 | --- | --- |
-| キーワード | ASCII 英字の大小を区別しません。`SeLeCt` の種類は `SELECT` です。上の規則で引用した英単語のうち、次の 6 語を除くものは予約語です。 |
-| 文脈で決まる語 | `TEXT`、`INTEGER`、`BOOLEAN`、`PRIMARY`、`KEY`、`EXPLAIN` は `LEX` では `identifier` です。構文解析器は、型や制約を指定する位置、または文の先頭で意味を判断します。以前から使えた `SELECT key FROM text` も解析できます。 |
+| キーワード | ASCII 英字の大小を区別しません。`SeLeCt` の種類は `SELECT` です。上の規則で引用した英単語のうち、次の行に挙げた語を除くものは予約語です。 |
+| 文脈で決まる語 | `TEXT`、`INTEGER`、`BOOLEAN`、`PRIMARY`、`KEY`、`EXPLAIN`、`BEGIN`、`COMMIT`、`ROLLBACK` は `LEX` では `identifier` です。構文解析器は、型や制約を指定する位置、または文の先頭で意味を判断します。従来どおり `SELECT key FROM text` や `SELECT begin, commit FROM rollback` も解析できます。 |
 | `name` | [Phase 5 の名前](architecture.md#テーブル定義と行の型検証)と同じく、先頭は Unicode の文字（Letter）か `_`、以降は十進数字と結合記号も使えます。大文字・小文字を保ち、正規化しません。予約語と同名の表や列は `"order"` のように囲みます。引用しても空白や引用符は名前に使えません。 |
 | `string` | UTF-8 の文字列を単一引用符で囲みます。`''` は空文字列、`'東京 O''Brien'` は `東京 O'Brien` です。内部の空白、大小文字、バックスラッシュはそのまま残ります。 |
 | `integer` | 符号と数字の間に空白を入れません。先頭の 0 を許す十進数で、範囲は −9,223,372,036,854,775,808〜9,223,372,036,854,775,807 です。 |
 | 真偽値 | `TRUE` と `FALSE` は `BOOL` です。`'TRUE'` は `STRING` です。Phase 5 の `VALIDATE` には従来の表記を使います。 |
 | `NULL` | 値がないことを表します。AST では `{"type":"","value":null}` となります。文字列 `'NULL'`、空文字列 `''`、整数 `0`、真偽値 `FALSE` はすべて値がある状態です。 |
 | 空白と終端 | 引用符の外の Unicode 空白を読み飛ばします。末尾には任意でセミコロンを 1 個付けられます。セミコロンの後に別の文は置けません。 |
+
+### トランザクションの制御
+
+`BEGIN;` でトランザクションを開始します。同じセッションで複数の文を 1 行ずつ入力し、変更をまとめて確定するには `COMMIT;`、取り消すには `ROLLBACK;` を実行します。いずれも引数は取りません。`BEGIN TRANSACTION;` や、複数の文を並べた `BEGIN; COMMIT;` は入力全体を構文エラーとして拒否します。
+
+`PARSE COMMIT;` の出力は `{"kind":"COMMIT","ast":{}}` です。解析時にはトランザクションの状態を調べず、変更を確定することもありません。実行時には開始済みの状態での `BEGIN`、開始していない状態での `COMMIT` と `ROLLBACK` がエラーになります。既存表の `INSERT`、`UPDATE`、`DELETE FROM` が確定・取り消しの対象です。`CREATE TABLE` と `DROP TABLE` はトランザクションの外で実行します。制約違反や構文エラーの後も、それまでの成功した文の変更は未確定のまま残ります。[トランザクションの実習](learning/phase-08.md)で状態の変化を確認できます。
 
 ### 表の定義と書き込み
 
@@ -183,6 +190,6 @@ Alice
 
 ## 未対応の構文
 
-1 文の対象は 1 表です。コメント、結合、サブクエリ、集計、別名、実数、算術式、列同士の比較、単独の論理否定 `NOT`、`OFFSET`、複数行をまとめた `INSERT`、複合主キー、表の末尾に書く `PRIMARY KEY (id)`、列の既定値、トランザクション文は未対応です。`EXPLAIN` は `SELECT`、`UPDATE`、`DELETE` だけに使えます。
+1 文で操作できる表は 1 つです。コメント、結合、サブクエリ、集計、別名、実数、算術式、列同士の比較、単独の論理否定 `NOT`、`OFFSET`、複数行をまとめた `INSERT`、複合主キー、表の末尾に書く `PRIMARY KEY (id)`、列の既定値、セーブポイントは未対応です。`EXPLAIN` は `SELECT`、`UPDATE`、`DELETE` だけに使えます。
 
 [解析の学習ノート](learning/phase-06.md) · [実行の学習ノート](learning/phase-07.md) · [設計書](architecture.md#sql-の解析と-ast) · [AST の定義](../internal/sql/ast.go) · [構文テスト](../internal/sql/parser_test.go)

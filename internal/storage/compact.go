@@ -18,8 +18,10 @@ func (db *DB) Compact() error {
 }
 
 func (db *DB) compact(replace func(string, string) error) (err error) {
-	if db.writeErr != nil {
-		return db.writeErr
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if err := db.canWriteKeys(); err != nil {
+		return err
 	}
 	if db.file == nil {
 		return ErrInMemory
@@ -131,7 +133,7 @@ func (db *DB) verifyCompact(tmp *os.File) error {
 }
 
 func (db *DB) compare(other *DB) error {
-	if db.Count() != other.Count() {
+	if db.count() != other.Count() {
 		return errors.New("key counts differ")
 	}
 	checked := 0
@@ -149,7 +151,7 @@ func (db *DB) compare(other *DB) error {
 		}
 		checked++
 	}
-	if checked != db.Count() {
+	if checked != db.count() {
 		return errors.New("incomplete index traversal")
 	}
 	return nil

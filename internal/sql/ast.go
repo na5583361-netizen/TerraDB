@@ -9,6 +9,11 @@ type Statement interface {
 	Kind() string
 }
 
+// Transaction control statements have no arguments.
+type Begin struct{}
+type Commit struct{}
+type Rollback struct{}
+
 // Explain keeps the query intact for planning without execution.
 type Explain struct {
 	Statement Statement `json:"statement"`
@@ -65,6 +70,9 @@ type Delete struct {
 	Where Condition `json:"where,omitempty"`
 }
 
+func (Begin) Kind() string       { return "BEGIN" }
+func (Commit) Kind() string      { return "COMMIT" }
+func (Rollback) Kind() string    { return "ROLLBACK" }
 func (Explain) Kind() string     { return "EXPLAIN" }
 func (CreateTable) Kind() string { return "CREATE TABLE" }
 func (DropTable) Kind() string   { return "DROP TABLE" }

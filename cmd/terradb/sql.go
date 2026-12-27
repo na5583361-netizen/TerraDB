@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/na5583361-netizen/TerraDB/internal/executor"
 	"github.com/na5583361-netizen/TerraDB/internal/schema"
@@ -15,11 +16,18 @@ import (
 // Use the lexer only for dispatch. Parse reports any syntax error.
 func firstSQLToken(input string) string {
 	token, _ := sql.NewLexer(input).Next()
+	// Transaction words remain usable as table and column names.
+	if token.Kind == sql.Identifier {
+		switch word := strings.ToUpper(token.Text); word {
+		case "BEGIN", "COMMIT", "ROLLBACK":
+			return word
+		}
+	}
 	return token.Kind
 }
 
 // Invalid input is recoverable, but storage errors must stop the session.
-func executeSQL(db *storage.DB, input string, out io.Writer) error {
+func executeSQL(session *executor.Session, input string, out io.Writer) error {
 	if input == "" {
 		_, err := fmt.Fprintln(out, "ERR usage: SQL statement")
 		return err
@@ -29,8 +37,8 @@ func executeSQL(db *storage.DB, input string, out io.Writer) error {
 		_, writeErr := fmt.Fprintln(out, "ERR", err)
 		return writeErr
 	}
-	result, err := executor.Execute(db, stmt)
-	if errors.Is(err, schema.ErrInvalid) || errors.Is(err, executor.ErrInvalid) {
+	result, err := session.Execute(stmt)
+	if errors.Is(err, schema.ErrInvalid) || errors.Is(err, executor.ErrInvalid) || errors.Is(err, storage.ErrTransaction) {
 		_, writeErr := fmt.Fprintln(out, "ERR", err)
 		return writeErr
 	}
@@ -40,7 +48,7 @@ func executeSQL(db *storage.DB, input string, out io.Writer) error {
 	switch stmt.(type) {
 	case sql.Select, sql.Explain:
 		return printTable(out, result.Columns, result.Rows)
-	case sql.CreateTable, sql.DropTable:
+	case sql.CreateTable, sql.DropTable, sql.Begin, sql.Commit, sql.Rollback:
 		_, err = fmt.Fprintln(out, "OK")
 	default:
 		_, err = fmt.Fprintln(out, "OK", result.RowsAffected)

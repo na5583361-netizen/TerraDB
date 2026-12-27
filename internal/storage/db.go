@@ -9,14 +9,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/na5583361-netizen/TerraDB/internal/bptree"
 	"github.com/na5583361-netizen/TerraDB/internal/kv"
 	"github.com/na5583361-netizen/TerraDB/internal/schema"
 )
 
-// DB is for sequential use. Its zero value is an in-memory database.
+// DB can be shared by independent SQL sessions. Its zero value is an
+// in-memory database. It must not be copied after first use.
 type DB struct {
+	mu     sync.RWMutex
+	writer *Tx
+	scans  int // pin the KV tree and file while invoking Range visitors without a lock
+
 	memory   kv.Store // only used in memory mode
 	catalog  schema.Catalog
 	rows     rowSet
@@ -192,9 +198,20 @@ func (db *DB) persist(rec record) error {
 	return nil
 }
 
+var errScanning = fmt.Errorf("%w: key range scan in progress", ErrTransaction)
+
+func (db *DB) canWriteKeys() error {
+	if db.scans > 0 {
+		return errScanning
+	}
+	return db.canWrite()
+}
+
 func (db *DB) Set(key, value string) error {
-	if db.writeErr != nil {
-		return db.writeErr
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if err := db.canWriteKeys(); err != nil {
+		return err
 	}
 	if db.file == nil {
 		// The tree keeps the original key even when its value is replaced.
@@ -205,13 +222,15 @@ func (db *DB) Set(key, value string) error {
 }
 
 func (db *DB) Delete(key string) (bool, error) {
-	if db.writeErr != nil {
-		return false, db.writeErr
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if err := db.canWriteKeys(); err != nil {
+		return false, err
 	}
 	if db.file == nil {
 		return db.memory.Delete(key), nil
 	}
-	if !db.Exists(key) {
+	if !db.offsets.Exists(key) {
 		return false, nil
 	}
 	err := db.persist(record{op: opDelete, key: key})
@@ -220,6 +239,8 @@ func (db *DB) Delete(key string) (bool, error) {
 
 // Get distinguishes a missing key from an unreadable or corrupt record.
 func (db *DB) Get(key string) (string, bool, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	if db.file == nil {
 		if db.writeErr != nil {
 			return "", false, db.writeErr
@@ -250,10 +271,20 @@ func (db *DB) readValue(key string, offset int64) (string, error) {
 // Range visits live pairs in ascending Go string order, including both bounds.
 // A read or visitor error stops the scan. The visitor must not modify the DB.
 func (db *DB) Range(start, end string, visit func(key, value string) error) error {
+	db.mu.Lock()
+	if db.file == nil && db.writeErr != nil {
+		err := db.writeErr
+		db.mu.Unlock()
+		return err
+	}
+	db.scans++
+	db.mu.Unlock()
+	defer func() {
+		db.mu.Lock()
+		db.scans--
+		db.mu.Unlock()
+	}()
 	if db.file == nil {
-		if db.writeErr != nil {
-			return db.writeErr
-		}
 		for key, value := range db.memory.Range(start, end) {
 			if err := visit(key, value); err != nil {
 				return err
@@ -274,6 +305,8 @@ func (db *DB) Range(start, end string, visit func(key, value string) error) erro
 }
 
 func (db *DB) Exists(key string) bool {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	if db.file == nil {
 		return db.memory.Exists(key)
 	}
@@ -281,6 +314,8 @@ func (db *DB) Exists(key string) bool {
 }
 
 func (db *DB) Keys() []string {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	if db.file == nil {
 		return db.memory.Keys()
 	}
@@ -288,6 +323,12 @@ func (db *DB) Keys() []string {
 }
 
 func (db *DB) Count() int {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	return db.count()
+}
+
+func (db *DB) count() int {
 	if db.file == nil {
 		return db.memory.Count()
 	}
@@ -296,6 +337,14 @@ func (db *DB) Count() int {
 
 // Close releases the data file before the path lock, including on error.
 func (db *DB) Close() error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if db.scans > 0 {
+		return errScanning
+	}
+	if db.writer != nil {
+		db.writer.finish()
+	}
 	db.writeErr = os.ErrClosed
 	var err error
 	if db.file != nil {

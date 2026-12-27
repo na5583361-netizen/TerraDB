@@ -2,7 +2,38 @@
 
 [English](README.md) · [設計書](docs/architecture.md) · [ロードマップ](docs/roadmap.md) · [変更履歴](CHANGELOG.md)
 
-TerraDB は、Go 標準ライブラリだけでデータベースを一から作り、内部構造を学ぶプロジェクトです。**Phase 7（v0.7.0）** では、文字列の Key-Value コマンドと同じ CLI で SQL を実行できます。実行計画を表示して、全件走査と主キー検索の違いを確認できます。
+TerraDB は、Go 標準ライブラリだけでデータベースを一から作り、内部構造を学ぶプロジェクトです。**Phase 8（v0.8.0）** では、複数の SQL 文による行の変更をまとめて確定・取り消しできます。Key-Value 本体、表定義、SQL 行の保存形式は従来どおりです。
+
+## トランザクションを試す
+
+Go 1.26.0 以上で、リポジトリのルートからメモリ専用モードを起動します。
+
+```sh
+go run ./cmd/terradb -db :memory:
+```
+
+```sql
+CREATE TABLE stock (id INT PRIMARY KEY, n INT NOT NULL);
+INSERT INTO stock VALUES (1, 10);
+BEGIN;
+UPDATE stock SET n=7 WHERE id=1;
+SELECT n FROM stock WHERE id=1;
+ROLLBACK;
+SELECT n FROM stock WHERE id=1;
+BEGIN;
+UPDATE stock SET n=8 WHERE id=1;
+INSERT INTO stock VALUES (2, 2);
+COMMIT;
+SELECT * FROM stock ORDER BY id;
+```
+
+最初の検索では自分が変更した 7 が見え、`ROLLBACK` すると 10 に戻ります。次のトランザクションでは 2 文をまとめて確定し、最後に `(1, 8)` と `(2, 2)` の 2 行が残ります。再起動後も確認する場合は、起動時に `-db stock.db` のように未使用のパスを指定してください。
+
+- `BEGIN` の外では成功した変更を 1 文ごとに自動コミットします。開始後の `OK 1` は未確定の変更件数です。`EXIT` や EOF でセッションが終了すると未確定の変更を破棄します。
+- 構文エラー、制約違反、二重の `BEGIN` では、その文だけを拒否します。以前の変更は残るので、文を直すか `ROLLBACK` してください。続けて `COMMIT` すると成功した文の変更がすべて確定します。
+- 既存の複数表を変更できます。トランザクション中はほかのセッションからの書き込みを拒否します。書き手自身も `CREATE TABLE`、`DROP TABLE`、`DEFINE`、`SET`、`DELETE key`、`COMPACT` は使えません。キーの読み取り、`SELECT`、`EXPLAIN` は使えます。
+- 同一プロセス内で 1 つの DB を共有する別セッションには、各文が読み取りを始めた時点の確定済みの行が見えます。未確定の行は書き手だけが読めます。従来のファイルロックにより、別の CLI から同じファイルを同時には開けません。
+- 確定時の保存エラーでトランザクションは終了し、以降の書き込みを停止します。置換後の同期や応答出力に失敗した可能性があるため、**再実行前に開き直して行を確認してください。** WAL を用いたクラッシュ復旧は Phase 9 の予定です。[ACID の保証範囲](docs/architecture.md#acid-の保証範囲)を参照してください。
 
 ## SQL で行を操作し、再起動後に検索する
 
@@ -12,7 +43,7 @@ Linux または Windows で Go 1.26.0 以上を用意し、リポジトリのル
 go run ./cmd/terradb -db users.db
 ```
 
-`TerraDB v0.7.0` と表示されたら、次の順に入力します。
+`TerraDB v0.8.0` と表示されたら、次の順に入力します。
 
 ```sql
 CREATE TABLE users (
@@ -63,7 +94,7 @@ EXIT
 - `WHERE` は列と値を `=`、`!=`、`<>`、`<`、`<=`、`>`、`>=` で比較します。どちらかが `NULL` なら `age = NULL` も含めて結果は不明（UNKNOWN）です。`NULL` の判定には `IS NULL` または `IS NOT NULL` を使います。条件が真の行だけが対象です。`AND` は `OR` より優先し、括弧で順序を変えられます。
 - `SELECT` では `WHERE`、`ORDER BY`、`LIMIT` の順に句を指定できます。複数の並べ替え列ごとに `ASC`（既定）か `DESC` を指定します。昇順では `NULL` が先頭、文字列はバイト列の辞書順、真偽値は `FALSE`、`TRUE` の順です。同順位では挿入順を保ちます。`LIMIT 0` では見出し、区切り線と件数だけを表示します。
 - **`UPDATE` と `DELETE FROM` には `WHERE` が必要です。** `DELETE key` は従来どおりキーを削除します。`DELETE FROM` の 2 語だけなら `FROM` というキーが対象です。先頭に `SQL` を付けると必ず SQL として解釈します。`DROP TABLE` は表の定義と全行を削除します。同名のキーには影響しません。
-- 結合、サブクエリ、集計、算術式、コメント、1 コマンド内の複数文、トランザクションは未対応です。[文法と制限](docs/sql-grammar.md)と[学習資料](docs/learning/phase-07.md)も参照してください。
+- 結合、サブクエリ、集計、算術式、コメント、1 コマンド内の複数文、セーブポイントは未対応です。[文法と制限](docs/sql-grammar.md)と[学習資料](docs/learning/phase-07.md)も参照してください。
 
 ## SQL を実行せずに構造を調べる
 
@@ -126,7 +157,7 @@ EXIT
 go run ./cmd/terradb -db sensors.db
 ```
 
-`TerraDB v0.7.0` と表示されたら、次の順で入力し、範囲検索の結果とコンパクション前後の統計を確認します。
+`TerraDB v0.8.0` と表示されたら、次の順で入力し、範囲検索の結果とコンパクション前後の統計を確認します。
 
 ```text
 SET sensor:1 23.5 C
@@ -176,6 +207,9 @@ EXIT
 | `VALIDATE table value [value ...]` | 列数と型が合えば `OK`、不一致なら `ERR`。行は保存しない |
 | `LEX sql` | トークンごとに 1 始まりの行と桁、種類、元の表記 |
 | `PARSE sql` | SQL 1 文の AST を JSON で表示。エラーなら位置と理由 |
+| `BEGIN` | 書き込み権を取得して行のトランザクションを開始 |
+| `COMMIT` | 未確定の行変更をまとめて公開し、成功時に `OK` |
+| `ROLLBACK` | 未確定の変更をすべて破棄し、書き込み権を解放 |
 | `CREATE TABLE`、`DROP TABLE` | 表の作成・削除に成功すると `OK` |
 | `INSERT`、`UPDATE`、`DELETE FROM` | `OK` と、追加した行数または条件に一致した行数 |
 | `SELECT` | 列名、結果の行、件数。文字列の `"NULL"` や `""` は引用符を付けて `NULL` と区別 |
@@ -194,13 +228,13 @@ Key-Value の操作は 1 行に 1 コマンドを入力します。コマンド�
 ## ストレージの仕組み
 
 - **Key-Value の読み書き**　[ストレージ](internal/storage/db.go)は変更を追記し、`File.Sync` が成功したら索引を更新して `OK` を返します。削除時は削除記録を追記します。`GET` は索引にある位置からレコードを読み、整合性を検証します。`RANGE` は下限を一度検索してからリーフ間のリンクをたどり、該当する各レコードを同じ手順で検証します。`KEYS` はリンクをたどるだけで、再ソートや値の読み出しは不要です。
-- **再起動**　[保存形式 v1](docs/storage-format.md) は Phase 2〜6 と共通です。木はファイルに保存しません。各レコードの CRC32 を検証し、記録順に索引を再構築します。既存の空ファイル、破損、未対応の形式を検出すると、ファイルを変更せずに起動を中止します。
+- **再起動**　[保存形式 v1](docs/storage-format.md) は Phase 2〜7 と共通です。木はファイルに保存しません。各レコードの CRC32 を検証し、記録順に索引を再構築します。既存の空ファイル、破損、未対応の形式を検出すると、ファイルを変更せずに起動を中止します。
 - **コンパクション**　元ファイルを先頭から読み、有効なキーの最新の `SET` だけを同じディレクトリの一時ファイルに書き出します。同期と検証を経て置換し、索引を新しい位置に更新します。
-- **SQL の行**　`PATH-schema` は Phase 5 の形式で名前と型を保存します。必要に応じて `PATH-rows` に行、主キーの指定、NULL の可否を記録します。行を変更するたびにこのファイル全体を書き直します。起動時に CRC32 と定義を検証し、主キー索引を再構築します。`KEYS`、`RANGE`、`COUNT`、`STATS`、`COMPACT` は Key-Value だけを対象にします。
+- **SQL の行**　`PATH-schema` は Phase 5 の形式で名前と型を保存します。必要に応じて `PATH-rows` に行、主キーの指定、NULL の可否を記録します。行の変更を確定するときにこのファイル全体を 1 回保存し、対象の表がなくなれば削除します。起動時に CRC32 と定義を検証し、主キー索引を再構築します。`KEYS`、`RANGE`、`COUNT`、`STATS`、`COMPACT` は Key-Value だけを対象にします。
 
 ## 制約とデータ保護
 
-- **DB を閉じ、`PATH`、`PATH-schema`、`PATH-rows` のうち存在するファイルすべてを一緒にバックアップ・移動してください。** `PATH-rows` が失われても、SQL の行がない旧 DB と区別できません。旧版からは SQL の行や追加の制約を確認できません。`-schema`、`-rows` とそれぞれの `-*.tmp` は専用の名前です。
+- **DB を閉じ、`PATH`、`PATH-schema`、`PATH-rows` のうち存在するファイルすべてを一緒にバックアップ・移動してください。** `PATH-rows` が失われても、SQL の行がない旧 DB と区別できません。v0.7.0 より前の版からは SQL の行や追加の制約を確認できません。`-schema`、`-rows` とそれぞれの `-*.tmp` は専用の名前です。
 - SQL の行はすべてメモリに保持します。どちらのモードでも、1 DB あたり合計 1,048,576 セル、`PATH-rows` 形式に変換したサイズで 64 MiB が上限です。大量の行を検索・更新するときには追加のメモリが必要です。
 - 同じファイルを同時に開けるのは 1 プロセスです。`-terradb.lock` と `-compact.bak` の接尾辞は TerraDB が使用します。コンパクションには一時ファイルを置く空き容量と、置換中に原本を保持するためのハードリンクが必要です。
 - コンパクション中に停止した場合は、退避ファイルを残したまま同じ DB パスで起動してください。[復旧処理](internal/storage/recovery.go)がファイルの状態を検証します。一時ファイルは不完全な可能性があるため、復旧元に使いません。
@@ -209,13 +243,13 @@ Key-Value の操作は 1 行に 1 コマンドを入力します。コマンド�
 
 ## 開発と学習
 
-[Phase 7 の学習資料](docs/learning/phase-07.md)では SQL の入力から実行計画の作成、主キー検索、結果の表示までをたどります。[Phase 5 の学習資料](docs/learning/phase-05.md)では、型検証の流れと、定義を保存して再起動する手順を確認できます。[Phase 4 の学習資料](docs/learning/phase-04.md)では B+ 木の分割・削除と性能測定を扱います。
+[Phase 8 の学習資料](docs/learning/phase-08.md)では、2 行の在庫移動を例に排他制御と ACID の範囲を確認します。[Phase 7 の学習資料](docs/learning/phase-07.md)では SQL の入力から実行計画の作成、主キー検索、結果の表示までをたどります。[Phase 5 の学習資料](docs/learning/phase-05.md)では、型検証の流れと、定義を保存して再起動する手順を確認できます。[Phase 4 の学習資料](docs/learning/phase-04.md)では B+ 木の分割・削除と性能測定を扱います。
 
-`go test ./...` で SQL の解析と実行、スキーマ、B+ 木、ストレージ、CLI、再起動、異常系を検証できます。[CI](.github/workflows/ci.yml) は Linux と Windows で CLI を複数回起動し、範囲検索、コンパクション、再起動後の定義と型検証、SQL の解析・実行と行の復元も確認します。
+`go test ./...` で SQL の解析と実行、スキーマ、B+ 木、ストレージ、CLI、再起動、異常系を検証できます。[CI](.github/workflows/ci.yml) は Linux と Windows で CLI を複数回起動し、範囲検索、コンパクション、再起動後の定義と型検証、SQL の実行、確定・取り消し・未確定終了後の復元を確認します。Linux では `go test -race -count=1 ./...` も実行します。
 
 今後の予定は[ロードマップ](docs/roadmap.md)を参照してください。将来は、別プロジェクトのクラウドストレージ TerraDrive でメタデータ管理に使うことも想定しています。
 
-[設計書](docs/architecture.md) · [開発ガイド](CONTRIBUTING.md) · [Phase 7 の引き継ぎ](docs/phase-07-handoff.md)
+[設計書](docs/architecture.md) · [開発ガイド](CONTRIBUTING.md) · [Phase 8 の引き継ぎ](docs/phase-08-handoff.md)
 
 ## ライセンス
 

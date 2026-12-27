@@ -2,7 +2,38 @@
 
 [日本語](README.ja.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
 
-TerraDB is a database built from scratch with the Go standard library. **Phase 7 (v0.7.0)** executes SQL in the same CLI as the string key-value commands. You can inspect a query plan, compare a table scan with a primary key lookup and reopen the database to check your changes.
+TerraDB is a database built from scratch using the Go standard library. **Phase 8 (v0.8.0)** adds transactions for SQL row changes. Existing key-value, schema and row files keep their formats.
+
+## Try a transaction
+
+From the repository root, start a temporary database with Go 1.26.0 or later.
+
+```sh
+go run ./cmd/terradb -db :memory:
+```
+
+```sql
+CREATE TABLE stock (id INT PRIMARY KEY, n INT NOT NULL);
+INSERT INTO stock VALUES (1, 10);
+BEGIN;
+UPDATE stock SET n=7 WHERE id=1;
+SELECT n FROM stock WHERE id=1;
+ROLLBACK;
+SELECT n FROM stock WHERE id=1;
+BEGIN;
+UPDATE stock SET n=8 WHERE id=1;
+INSERT INTO stock VALUES (2, 2);
+COMMIT;
+SELECT * FROM stock ORDER BY id;
+```
+
+The first query sees your pending value of 7. After `ROLLBACK` it reads 10. The second transaction commits both changes together, leaving rows `(1, 8)` and `(2, 2)`. Use an unused file such as `-db stock.db` to check the result after restarting.
+
+- Outside `BEGIN`, each successful change commits automatically. Within a transaction, `OK 1` reports a staged change. `EXIT`, EOF and session shutdown discard unfinished work.
+- A syntax error, constraint violation or second `BEGIN` leaves earlier changes pending. Correct the statement or run `ROLLBACK`. A later `COMMIT` will include all successful statements.
+- A transaction can change rows in several existing tables. While a writer holds the database, TerraDB rejects other writers, `CREATE TABLE`, `DROP TABLE`, `DEFINE`, `SET`, `DELETE key` and `COMPACT`. Key reads, `SELECT` and `EXPLAIN` are available.
+- In one process, separate SQL sessions can share a DB. Each reader sees committed data at the start of its statement. Only the writer sees its pending rows. The file lock still prevents a second CLI from opening the same database.
+- A storage error during commit ends the transaction and stops writes. **Reopen and check the rows before retrying.** A replacement may have completed before a sync or reply failure. Crash recovery with a write-ahead log is planned for Phase 9. See the [guarantees and limitations](docs/architecture.md#acid-の保証範囲).
 
 ## Run SQL and reopen the database
 
@@ -12,7 +43,7 @@ On Linux or Windows with Go 1.26.0 or later, run this command from the repositor
 go run ./cmd/terradb -db users.db
 ```
 
-When `TerraDB v0.7.0` appears, enter the following statements.
+When `TerraDB v0.8.0` appears, enter the following statements.
 
 ```sql
 CREATE TABLE users (
@@ -63,7 +94,7 @@ The first plan starts with `TableScan(users)`. It tests the rows, sorts the matc
 - `WHERE` compares a column and a literal with `=`, `!=`, `<>`, `<`, `<=`, `>` or `>=`. Comparisons involving `NULL` yield unknown, even `age = NULL`. Use `IS NULL` or `IS NOT NULL`. Only true conditions match. `AND` binds more tightly than `OR`, and parentheses group expressions.
 - `SELECT` accepts `WHERE`, `ORDER BY` and `LIMIT` in that order. Sort by multiple columns with `ASC` (default) or `DESC`. Ascending order puts `NULL` first, compares strings by bytes and places `FALSE` before `TRUE`. Ties retain insertion order. `LIMIT 0` returns just the header, separator and count.
 - **`UPDATE` and `DELETE FROM` require `WHERE`.** `DELETE key` still removes one key, even when the key is `FROM`. Use the optional `SQL` prefix to force SQL parsing. `DROP TABLE` removes the definition and all its rows. A key with the same name is independent.
-- Joins, subqueries, aggregates, arithmetic expressions, comments, multiple statements per command and transactions are unsupported. See the [grammar and limits](docs/sql-grammar.md) and [Japanese walkthrough](docs/learning/phase-07.md).
+- Joins, subqueries, aggregates, arithmetic expressions, comments, multiple statements per command and savepoints are unsupported. See the [grammar and limits](docs/sql-grammar.md) and [Japanese walkthrough](docs/learning/phase-07.md).
 
 ## Inspect SQL without executing it
 
@@ -126,7 +157,7 @@ Choose an unused filename on a local file system that supports hard links.
 go run ./cmd/terradb -db sensors.db
 ```
 
-After `TerraDB v0.7.0` appears, enter these commands to check a range and compare the file before and after compaction.
+After `TerraDB v0.8.0` appears, enter these commands to check a range and compare the file before and after compaction.
 
 ```text
 SET sensor:1 23.5 C
@@ -176,6 +207,9 @@ The replies are `24.0 C`, `NOT FOUND` and `sensor:1 24.0 C`.
 | `VALIDATE table value [value ...]` | `OK` for a matching row, otherwise `ERR`. Does not store rows |
 | `LEX sql` | SQL tokens with one-based line and column numbers |
 | `PARSE sql` | JSON syntax tree for a single statement, or a position and error message |
+| `BEGIN` | Reserve the single writer and start a transaction on SQL rows |
+| `COMMIT` | Publish all pending row changes together and return `OK` on success |
+| `ROLLBACK` | Discard all pending changes and release the writer |
 | `CREATE TABLE`, `DROP TABLE` | `OK` after creating or dropping the table |
 | `INSERT`, `UPDATE`, `DELETE FROM` | `OK` and the number of inserted or matched rows |
 | `SELECT` | Column names, rows and a count. Text such as `"NULL"` or `""` is quoted to distinguish it from `NULL` |
@@ -192,13 +226,13 @@ Sizes are in bytes. The two compaction sizes reset to zero on restart. In memory
 ## How storage works
 
 - **Key-value writes and reads.** The [storage layer](internal/storage/db.go) appends each change and waits for `File.Sync` before updating the index and returning `OK`. A deletion appends a marker. For a live key, `GET` reads and validates the record at the indexed byte offset. `RANGE` finds the lower bound once, then follows linked leaves and performs the same record checks for each match. `KEYS` follows those links without sorting or reading values.
-- **Restart.** TerraDB validates the file and rebuilds the index in record order, checking each record's CRC32. It leaves an existing empty, damaged or incompatible file unchanged if validation fails. [File format v1](docs/storage-format.md) is shared with Phases 2–6. The tree is rebuilt on open and never written to the file.
+- **Restart.** TerraDB validates the file and rebuilds the index in record order, checking each record's CRC32. It leaves an existing empty, damaged or incompatible file unchanged if validation fails. [File format v1](docs/storage-format.md) is shared with Phases 2–7. The tree is rebuilt on open and never written to the file.
 - **Compaction.** TerraDB scans the source in file order, copies only the latest `SET` for each live key into a temporary file in the same directory, then syncs and verifies it before replacing the original. The index switches to the new record locations.
-- **SQL rows.** `PATH-schema` stores names and types in the Phase 5 format. The optional `PATH-rows` snapshot contains rows, primary key declarations and nullability. Changing rows rewrites the complete snapshot. On startup, TerraDB checks its CRC32 and definitions and rebuilds the primary key indexes. `KEYS`, `RANGE`, `COUNT`, `STATS` and `COMPACT` cover key-value data only.
+- **SQL rows.** `PATH-schema` stores names and types in the Phase 5 format. The optional `PATH-rows` snapshot contains rows, primary key declarations and nullability. A commit with row changes saves one complete snapshot, removing it when no row groups remain. On startup, TerraDB checks its CRC32 and definitions and rebuilds the primary key indexes. `KEYS`, `RANGE`, `COUNT`, `STATS` and `COMPACT` cover key-value data only.
 
 ## Limits and data safety
 
-- **Close the database and back up `PATH`, `PATH-schema` and `PATH-rows` together, including every file that exists.** A lost `PATH-rows` file is indistinguishable from a legacy database with no SQL rows. Earlier versions cannot see the rows or their extended constraints. Reserve `-schema`, `-rows` and their `-*.tmp` files for TerraDB.
+- **Close the database and back up `PATH`, `PATH-schema` and `PATH-rows` together, including every file that exists.** A lost `PATH-rows` file is indistinguishable from a legacy database with no SQL rows. Versions before v0.7.0 cannot see the rows or their extended constraints. Reserve `-schema`, `-rows` and their `-*.tmp` files for TerraDB.
 - SQL rows are held in memory. Both modes limit a database to 1,048,576 cells and a 64 MiB encoded row snapshot. Large reads and updates can require additional memory.
 - Only one process can open a database at a time. Reserve the suffixes `-terradb.lock` and `-compact.bak` for TerraDB. Compaction requires space for the new file and uses a hard link to retain the original during replacement. After an interruption, reopen the same path with its backup in place. See the [recovery procedure](docs/storage-format.md#コンパクション中断時の復旧).
 - Persistent keys are limited to 64 KiB and values to 16 MiB. The [CLI](cmd/terradb/main.go) accepts up to 17 MiB per line including line endings. The assembled `CREATE TABLE` statement also has a 17 MiB limit.
@@ -206,9 +240,9 @@ Sizes are in bytes. The two compaction sizes reset to zero on restart. In memory
 
 ## Development
 
-Start with [AGENTS.md](AGENTS.md), the [design](docs/architecture.md) and the [Phase 7 handoff](docs/phase-07-handoff.md). The [Japanese walkthrough](docs/learning/phase-05.md) traces row validation, storage and recovery. The [Phase 4 walkthrough](docs/learning/phase-04.md) explains the B+ tree and benchmarks.
+Start with [AGENTS.md](AGENTS.md), the [design](docs/architecture.md) and the [Phase 8 handoff](docs/phase-08-handoff.md). The [Japanese transaction walkthrough](docs/learning/phase-08.md) explains isolation, locks and ACID with a two-row example. The [Phase 4 walkthrough](docs/learning/phase-04.md) explains the B+ tree and benchmarks.
 
-Run `go test ./...` for SQL, schema, tree, storage, CLI and failure tests. [CI](.github/workflows/ci.yml) checks Linux and Windows, including separate CLI processes for restarts, range queries, compaction, schema validation, SQL inspection and SQL execution.
+Run `go test ./...` for SQL, schema, tree, storage, CLI and failure tests. [CI](.github/workflows/ci.yml) checks Linux and Windows, including separate CLI processes for restarts, range queries, compaction, schema validation, SQL execution and transaction boundaries. Linux also runs `go test -race -count=1 ./...`.
 
 See the [roadmap](docs/roadmap.md) for the remaining phases. A potential future use is metadata management for TerraDrive, a separate cloud storage project.
 

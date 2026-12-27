@@ -72,6 +72,12 @@ func (p *parser) require(kind string) {
 
 func (p *parser) statement() Statement {
 	switch {
+	case p.acceptWord("BEGIN"):
+		return Begin{}
+	case p.acceptWord("COMMIT"):
+		return Commit{}
+	case p.acceptWord("ROLLBACK"):
+		return Rollback{}
 	case p.acceptWord("EXPLAIN"):
 		// Check the next token first, so EXPLAIN can never nest.
 		switch p.tok.Kind {
@@ -115,7 +121,7 @@ func (p *parser) statement() Statement {
 		p.require("FROM")
 		return Delete{Table: p.name(), Where: p.where()}
 	default:
-		p.expected("CREATE, DROP, INSERT, SELECT, UPDATE, DELETE or EXPLAIN")
+		p.expected("CREATE, DROP, INSERT, SELECT, UPDATE, DELETE, EXPLAIN, BEGIN, COMMIT or ROLLBACK")
 		return nil
 	}
 }

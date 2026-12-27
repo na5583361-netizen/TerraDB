@@ -16,6 +16,14 @@ func TestStatements(t *testing.T) {
 		kind  string
 		want  Statement
 	}{
+		{"BEGIN;", "BEGIN", Begin{}},
+		{"bEgIn　", "BEGIN", Begin{}},
+		{"commit", "COMMIT", Commit{}},
+		{"COMMIT ;", "COMMIT", Commit{}},
+		{"RoLlBaCk;", "ROLLBACK", Rollback{}},
+		{"ROLLBACK", "ROLLBACK", Rollback{}},
+		{"SELECT begin, commit, rollback FROM transaction", "SELECT",
+			Select{Table: "transaction", Columns: []string{"begin", "commit", "rollback"}}},
 		{"cReAtE TABLE 測定(場所 string,気温 INT,有効 Bool);", "CREATE TABLE",
 			CreateTable{"測定", []ColumnDef{{Name: "場所", Type: schema.String}, {Name: "気温", Type: schema.Int}, {Name: "有効", Type: schema.Bool}}}},
 		{"CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER);", "CREATE TABLE",
@@ -142,6 +150,8 @@ func TestParseErrors(t *testing.T) {
 	for _, input := range []string{
 		"", " \t\r\n", " ;", "DROP x", "DROP TABLE", "DROP TABLE x,y", "DROP TABLE x; DROP TABLE y",
 		"ſelect * from x", "SELECT * FROM t;;", "DELETE FROM a; DELETE FROM b",
+		"BEGIN; COMMIT", "BEGIN TRANSACTION", "COMMIT WORK", "ROLLBACK TO savepoint", "EXPLAIN ROLLBACK",
+		`"BEGIN"`, "COMMIT;;", "COMMIT; DELETE FROM t", "ROLLBACK", "ROLLBACK;\xff",
 		"CREATE t (a INT)", "CREATE TABLE t()", "CREATE TABLE t (x)", "CREATE TABLE t (x FLOAT)",
 		"CREATE TABLE t (x ınt)", "CREATE TABLE t(a INT,)", "CREATE TABLE t(a INT b INT)",
 		"CREATE TABLE t (x PRIMARY KEY)", "CREATE TABLE t (x INT PRIMARY)", "CREATE TABLE t (x INT KEY)",
@@ -189,6 +199,7 @@ func TestParseDiagnostics(t *testing.T) {
 		{"INSERT INTO t VALUES (", "'未完)", "unterminated string"},
 		{"UPDATE t SET 名=", "9223372036854775808;", "integer outside int64 range"},
 		{"DELETE FROM t; ", "SELECT * FROM u", "expected end of statement, got SELECT"},
+		{"COMMIT; ", "ROLLBACK", "expected end of statement, got identifier"},
 		{"SELECT * FROM 表; ", "\xff", "invalid UTF-8"},
 		{"DROP ", "測定", "expected TABLE, got identifier"},
 		{"SELECT * FROM 表 WHERE 列 IS NOT ", ";", "expected NULL, got ;"},
@@ -247,6 +258,7 @@ func TestSQLInputSize(t *testing.T) {
 
 func FuzzParse(f *testing.F) {
 	for _, input := range []string{"", "\xff", "select 名前 from 表 where a=0 or (x=1 and y='a'';b')",
+		"BEGIN;", "COMMIT; ROLLBACK;", "rollback",
 		"EXPLAIN UPDATE t SET v=NULL WHERE id=1", "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
 		"DROP TABLE t;", "SELECT name FROM users WHERE age >= 18 ORDER BY name LIMIT 10;",
 		"select * from t where a is null or b is not null order by a desc, b limit 0",

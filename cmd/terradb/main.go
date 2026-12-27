@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/na5583361-netizen/TerraDB/internal/executor"
 	"github.com/na5583361-netizen/TerraDB/internal/storage"
 )
 
@@ -73,10 +74,12 @@ func readCommand(reader *bufio.Reader) (string, error) {
 }
 
 func run(db *storage.DB, in io.Reader, out io.Writer) error {
-	if _, err := fmt.Fprintln(out, "TerraDB v0.7.0"); err != nil {
+	if _, err := fmt.Fprintln(out, "TerraDB v0.8.0"); err != nil {
 		return err
 	}
 
+	session := executor.NewSession(db)
+	defer session.Close() // Discard an open transaction on EXIT, EOF or I/O failure.
 	reader := commandReader{reader: bufio.NewReader(in)}
 	for {
 		line, err := reader.next()
@@ -95,7 +98,7 @@ func run(db *storage.DB, in io.Reader, out io.Writer) error {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		exit, err := execute(db, line, out)
+		exit, err := execute(session, line, out)
 		if exit || err != nil {
 			return err
 		}
