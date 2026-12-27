@@ -27,8 +27,10 @@ const (
 )
 
 type Column struct {
-	Name string
-	Type Type
+	Name       string
+	Type       Type
+	PrimaryKey bool
+	Nullable   bool
 }
 
 type Table struct {
@@ -63,6 +65,7 @@ func (t Table) validate() error {
 		return fmt.Errorf("%w: expected 1 to %d columns", ErrInvalid, MaxColumns)
 	}
 	seen := make(map[string]bool, len(t.Columns))
+	hasKey := false
 	for i, col := range t.Columns {
 		if !ValidName(col.Name) {
 			return fmt.Errorf("%w: invalid name for column %d", ErrInvalid, i+1)
@@ -71,6 +74,12 @@ func (t Table) validate() error {
 			return fmt.Errorf("%w: duplicate column %q", ErrInvalid, col.Name)
 		}
 		seen[col.Name] = true
+		if col.PrimaryKey {
+			if hasKey || col.Nullable {
+				return fmt.Errorf("%w: only one non-null PRIMARY KEY is allowed", ErrInvalid)
+			}
+			hasKey = true
+		}
 		switch col.Type {
 		case String, Int, Bool:
 		default:
@@ -115,6 +124,15 @@ func (c *Catalog) Register(t Table) error {
 	return nil
 }
 
+// Drop removes the definition from a staged catalog.
+func (c *Catalog) Drop(name string) error {
+	if _, err := c.lookup(name); err != nil {
+		return err
+	}
+	delete(c.tables, name)
+	return nil
+}
+
 // Len is the number of registered tables.
 func (c Catalog) Len() int { return len(c.tables) }
 
@@ -141,30 +159,49 @@ func (c Catalog) Lookup(name string) (Table, error) {
 	return t, err
 }
 
-// ValidateRow checks a complete row. None of the types admit nil or coercion.
+// ValidateRow checks a complete row. Only nullable columns admit nil.
 func (c Catalog) ValidateRow(name string, values []any) error {
 	t, err := c.lookup(name)
 	if err != nil {
 		return err
 	}
+	return t.ValidateRow(values)
+}
+
+// ValidateRow checks values in declaration order without converting types.
+func (t Table) ValidateRow(values []any) error {
 	if len(values) != len(t.Columns) {
-		return fmt.Errorf("%w: wrong value count for table %q: expected %d, got %d", ErrInvalid, name, len(t.Columns), len(values))
+		return fmt.Errorf("%w: wrong value count for table %q: expected %d, got %d", ErrInvalid, t.Name, len(t.Columns), len(values))
 	}
 	for i, col := range t.Columns {
-		var ok bool
-		switch col.Type {
-		case String:
-			var s string
-			s, ok = values[i].(string)
-			ok = ok && utf8.ValidString(s)
-		case Int:
-			_, ok = values[i].(int64)
-		case Bool:
-			_, ok = values[i].(bool)
+		if err := col.Validate(values[i]); err != nil {
+			return err
 		}
-		if !ok {
-			return fmt.Errorf("%w: column %q expects %s", ErrInvalid, col.Name, col.Type)
+	}
+	return nil
+}
+
+// Validate also checks literals bound to a column before the first row is read.
+func (col Column) Validate(value any) error {
+	if value == nil {
+		if col.Nullable {
+			return nil
 		}
+		return fmt.Errorf("%w: column %q does not allow NULL", ErrInvalid, col.Name)
+	}
+	var ok bool
+	switch col.Type {
+	case String:
+		var s string
+		s, ok = value.(string)
+		ok = ok && utf8.ValidString(s)
+	case Int:
+		_, ok = value.(int64)
+	case Bool:
+		_, ok = value.(bool)
+	}
+	if !ok {
+		return fmt.Errorf("%w: column %q expects %s", ErrInvalid, col.Name, col.Type)
 	}
 	return nil
 }

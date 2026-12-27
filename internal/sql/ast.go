@@ -9,14 +9,21 @@ type Statement interface {
 	Kind() string
 }
 
+// Explain keeps the query intact for planning without execution.
+type Explain struct {
+	Statement Statement `json:"statement"`
+}
+
 type CreateTable struct {
 	Table   string      `json:"table"`
 	Columns []ColumnDef `json:"columns"`
 }
 
 type ColumnDef struct {
-	Name string      `json:"name"`
-	Type schema.Type `json:"type"`
+	Name       string      `json:"name"`
+	Type       schema.Type `json:"type"`
+	PrimaryKey bool        `json:"primaryKey,omitempty"`
+	NotNull    bool        `json:"notNull,omitempty"`
 }
 
 type DropTable struct {
@@ -58,6 +65,7 @@ type Delete struct {
 	Where Condition `json:"where,omitempty"`
 }
 
+func (Explain) Kind() string     { return "EXPLAIN" }
 func (CreateTable) Kind() string { return "CREATE TABLE" }
 func (DropTable) Kind() string   { return "DROP TABLE" }
 func (Insert) Kind() string      { return "INSERT" }
@@ -65,8 +73,8 @@ func (Select) Kind() string      { return "SELECT" }
 func (Update) Kind() string      { return "UPDATE" }
 func (Delete) Kind() string      { return "DELETE" }
 
-// Literal.Value uses the exact Go types accepted by schema.ValidateRow:
-// string, int64 or bool. Quoted digits are always strings.
+// Literal.Value is a string, int64 or bool. The zero Literal denotes SQL
+// NULL, distinct from the string 'NULL' and the empty string.
 type Literal struct {
 	Type  schema.Type `json:"type"`
 	Value any         `json:"value"`
@@ -83,7 +91,7 @@ type Comparison struct {
 	Value    Literal `json:"value"`
 }
 
-// NullTest has no right-hand literal. Phase 5 column types remain unchanged.
+// NullTest has no right-hand literal. In contrast, x = NULL is a Comparison.
 type NullTest struct {
 	Column   string `json:"column"`
 	Operator string `json:"operator"` // IS NULL or IS NOT NULL
