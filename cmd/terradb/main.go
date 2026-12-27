@@ -73,13 +73,13 @@ func readCommand(reader *bufio.Reader) (string, error) {
 }
 
 func run(db *storage.DB, in io.Reader, out io.Writer) error {
-	if _, err := fmt.Fprintln(out, "TerraDB v0.6.0"); err != nil {
+	if _, err := fmt.Fprintln(out, "TerraDB v0.7.0"); err != nil {
 		return err
 	}
 
-	reader := bufio.NewReader(in)
+	reader := commandReader{reader: bufio.NewReader(in)}
 	for {
-		line, err := readCommand(reader)
+		line, err := reader.next()
 		if err == io.EOF {
 			return nil
 		}
