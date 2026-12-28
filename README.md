@@ -2,9 +2,32 @@
 
 [日本語](README.ja.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
 
-TerraDB is a database built from scratch using the Go standard library. **Phase 10 (v0.10.0)** lets local processes share a database over TCP. Each connection gets its own SQL session. Phase 9 WAL recovery still protects persistent SQL row commits. Existing key-value, schema and row files keep their formats.
+TerraDB is a database built from scratch using the Go standard library. **Phase 11 (v0.11.0)** adds a Japanese web console. Browser tabs and TCP clients can now work with the same database, each in its own SQL session. TCP protocol v1, the key-value, schema and row files, and the WAL format are unchanged.
 
-**Never open a database with a pending WAL in an older version.** Reopen with v0.10 first, verify the data and close cleanly. Keep all companion files together. The WAL covers SQL row changes only. OS crashes and power loss are outside the tested scope.
+**Never open a database with a pending WAL in an older version.** Reopen with v0.11 first, verify the data and close cleanly. Keep all companion files together. The WAL covers SQL row changes only. OS crashes and power loss are outside the tested scope.
+
+## Explore the database in a browser
+
+With Go 1.26.0 or later, run this from the repository root. The executable embeds the HTML, CSS and JavaScript. No Node.js, npm or CDN is required.
+
+```sh
+go run ./cmd/terradb -web -db :memory:
+```
+
+Open the printed address on the same machine (default `http://127.0.0.1:8088`). In **SQL エディター**, run each statement separately with Ctrl+Enter. Open **テーブル** and select `shelf` to inspect the schema and rows. The dashboard shows the row count. **Key-Value** and **ストレージ** manage keys and physical key-value records separately.
+
+```sql
+CREATE TABLE shelf (id INT PRIMARY KEY, qty INT NOT NULL);
+INSERT INTO shelf VALUES (1, 8);
+SELECT * FROM shelf;
+```
+
+- Stop with Ctrl+C. The in-memory DB disappears at shutdown. For persistence and TCP access, start **one** process with `go run ./cmd/terradb -server -web -db sample.db` using a fresh path. Connect with `-client` from a second terminal. Use `-web-addr 127.0.0.1:0` to choose a free HTTP port.
+- **Use only on a trusted machine.** Both servers are loopback-only and have no login or TLS. Local programs can modify data. Do not forward the ports.
+- SQL history stays in page memory. Idle web sessions expire after `-web-ttl 10m` by default, discarding uncommitted changes. A lost reply can follow a successful commit. Check the data before repeating any write. Only persistent SQL row changes use the WAL.
+- The web API limits JSON requests to 1 MiB and responses to 4 MiB. SQL results show up to 100 rows. Use the table view to page through larger tables.
+
+[Web guide](docs/web-guide.md) · [JSON API](docs/web-api.md) · [Two-tab walkthrough](docs/learning/phase-11.md) (Japanese)
 
 ## Try two processes
 
@@ -21,7 +44,7 @@ go run ./cmd/terradb -client
 ```
 
 - Use a trusted machine. The default is `127.0.0.1:7432`. Both modes require a loopback IP. There is no authentication or encryption. Any local client can modify the data.
-- Set `-addr 127.0.0.1:0` on the server for a free port, then pass the printed address to the client with `-addr`. Use `-db PATH` on the server for persistence. Without either mode flag the CLI still opens a local DB.
+- Set `-addr 127.0.0.1:0` on the server for a free port, then pass the printed address to the client with `-addr`. Use `-db PATH` on the server for persistence. Without any mode flag the CLI still opens a local DB.
 - `-client -exec 'COUNT'` sends one command. A quoted argument can contain multiline SQL. Keep a transaction on one connection. Scripts stop on rejection. Interactive clients can correct errors. Disconnecting discards pending changes.
 - The server accepts 64 clients. Each request is limited to 1 MiB and each response to 4 MiB. The default `-timeout 2m` covers each server read or write, and client dialing and round trips. **If a reply is lost, check the outcome before retrying.** The client does not resend updates.
 - [Operating guide](docs/tcp-guide.md) · [Protocol v1](docs/tcp-protocol.md) · [Two-client walkthrough](docs/learning/phase-10.md) (Japanese)
@@ -65,7 +88,7 @@ On Linux or Windows with Go 1.26.0 or later, run this command from the repositor
 go run ./cmd/terradb -db users.db
 ```
 
-When `TerraDB v0.10.0` appears, enter the following statements.
+When `TerraDB v0.11.0` appears, enter the following statements.
 
 ```sql
 CREATE TABLE users (
@@ -179,7 +202,7 @@ Choose an unused filename on a local file system that supports hard links.
 go run ./cmd/terradb -db sensors.db
 ```
 
-After `TerraDB v0.10.0` appears, enter these commands to check a range and compare the file before and after compaction.
+After `TerraDB v0.11.0` appears, enter these commands to check a range and compare the file before and after compaction.
 
 ```text
 SET sensor:1 23.5 C
@@ -239,7 +262,7 @@ The replies are `24.0 C`, `NOT FOUND` and `sensor:1 24.0 C`.
 | `HELP` | Command reference |
 | `EXIT` | Ends the session, as does end of input (EOF) |
 
-Key-value commands take one line each. Command names are case-insensitive. Keys are case-sensitive and cannot contain whitespace. Keys and values support Japanese text. In `SET`, the first non-whitespace character after the key starts the value. Internal and trailing spaces are preserved. Quotes are literal in `SET`. Missing values and invalid commands produce an `ERR` reply and leave the session open.
+In the CLI, key-value commands take one line each. Command names are case-insensitive. Keys are case-sensitive and cannot contain whitespace. Keys and values support Japanese text. In `SET`, the first non-whitespace character after the key starts the value. Internal and trailing spaces are preserved. Quotes are literal in `SET`. Missing values and invalid commands produce an `ERR` reply and leave the session open.
 
 `RANGE` selects `start <= key <= end`. Neither bound needs to exist. Reversed bounds and ranges with no matches return `(empty)`. Like `KEYS`, it compares raw bytes lexicographically in Go string order, with case preserved and no normalization or numeric conversion. For example, `sensor:1`, `sensor:10`, `sensor:2` appear in that order. A single space separates each key from its value. In the local CLI, results stream one at a time, so a later read or output error can end the session after some rows have appeared.
 
@@ -262,9 +285,9 @@ Sizes are in bytes. The two compaction sizes reset to zero on restart. In memory
 
 ## Development
 
-Start with [AGENTS.md](AGENTS.md), the [design](docs/architecture.md) and the [Phase 10 handoff](docs/phase-10-handoff.md). The [Japanese transaction walkthrough](docs/learning/phase-08.md) explains isolation, locks and ACID with a two-row example. The [Phase 4 walkthrough](docs/learning/phase-04.md) explains the B+ tree and benchmarks.
+Start with [AGENTS.md](AGENTS.md), the [design](docs/architecture.md) and the [Phase 11 handoff](docs/phase-11-handoff.md). The [Japanese transaction walkthrough](docs/learning/phase-08.md) explains isolation, locks and ACID with a two-row example. The [Phase 4 walkthrough](docs/learning/phase-04.md) explains the B+ tree and benchmarks.
 
-Run `go test ./...` for SQL, schema, tree, storage, CLI, TCP and failure tests. [CI](.github/workflows/ci.yml) checks Linux and Windows, including separate CLI processes for restarts, range queries, compaction, schema validation, SQL execution and transaction boundaries. Linux also runs `go test -race -count=1 ./...`.
+Run `go test ./...` for SQL, schema, tree, storage, CLI, TCP, HTTP and failure tests. [CI](.github/workflows/ci.yml) checks Linux and Windows, including separate CLI processes for restarts, range queries, compaction, schema validation, SQL execution and transaction boundaries. Linux also runs `go test -race -count=1 ./...`.
 
 See the [roadmap](docs/roadmap.md) for the remaining phases. A potential future use is metadata management for TerraDrive, a separate cloud storage project.
 

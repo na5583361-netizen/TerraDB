@@ -2,6 +2,7 @@
 
 設計の本文は [docs/architecture.md](docs/architecture.md) です。変更理由と構成図は本文で管理します。
 
+- [Web 管理画面とセッション](docs/architecture.md#web-管理画面とセッション)・[JSON API](docs/web-api.md)・[操作手順](docs/web-guide.md)・[2 タブの実習](docs/learning/phase-11.md)
 - [TCP とセッション](docs/architecture.md#tcp-とセッション)・[通信仕様](docs/tcp-protocol.md)・[操作手順](docs/tcp-guide.md)
 - [先行書き込みと復旧](docs/architecture.md#wal)・[バイナリ形式](docs/wal-format.md)
 - [データの流れと役割分担](docs/architecture.md#処理の分担)

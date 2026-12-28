@@ -1,11 +1,17 @@
 # TerraDB の設計
 
-**Phase 10（v0.10.0）** では、ローカル CLI と TCP サーバーが同じコマンド処理を使う。SQL の抽象構文木（AST）を登録済みの表と照合し、実行計画に従って行を操作する。解析だけなら DB の参照は不要である。永続モードでは、Key-Value の本体を[保存形式 v1](storage-format.md) に保ち、テーブル定義を独立したファイルに保存する。メモリ上の B+ 木のリーフに、有効なキーと最新の `SET` の開始位置を保持する。各セッションは文を順に実行し、同じ DB を共有する複数セッションが並行して読み取れる。
+**Phase 11（v0.11.0）** では、Web 管理画面と TCP クライアントから同じプロセスの DB を操作できる。ローカル CLI と TCP サーバーは従来のコマンド処理を使い、Web は型を保った JSON を返す。SQL の抽象構文木（AST）を登録済みの表と照合し、実行計画に従って行を操作する。解析だけなら DB の参照は不要である。永続モードでは、Key-Value の本体を[保存形式 v1](storage-format.md) に保ち、テーブル定義を独立したファイルに保存する。メモリ上の B+ 木のリーフに、有効なキーと最新の `SET` の開始位置を保持する。各セッションは文を順に実行し、同じ DB を共有する複数セッションが並行して読み取れる。
 
 ## 処理の分担
 
 ```mermaid
 flowchart LR
+    browser["ブラウザーのタブ"] <-->|HTTP・JSON| web["internal/web"]
+    web -->|トークン| session["タブごとの Session"]
+    session -->|SQL| lex
+    session -->|テーブル定義・行| view
+    web -->|Key-Value・統計・整理| db
+    result -->|列・行・更新件数| web
     user["ローカル CLI"] --> cli["cmd/terradb のコマンド処理"]
     remote["別プロセスのクライアント"] <-->|TCP| wire["internal/wire"]
     wire <--> worker["接続ごとの goroutine と Session"]
@@ -47,6 +53,9 @@ flowchart LR
 | --- | --- |
 | [main.go](../cmd/terradb/main.go) と [command.go](../cmd/terradb/command.go) | 起動オプション、入力上限、コマンド解析、応答。通常終了時もエラー時も DB を閉じる。 |
 | [command_reader.go](../cmd/terradb/command_reader.go)・[sql.go](../cmd/terradb/sql.go)・[table.go](../cmd/terradb/table.go) | 複数行の表定義、解析・実行の選択、トークン・AST・結果の表の表示。 |
+| [web/server.go](../internal/web/server.go)・[json.go](../internal/web/json.go) | HTTP での配信、要求元・JSON の検査、応答サイズ制限、終了処理。 |
+| [web/sessions.go](../internal/web/sessions.go)・[operations.go](../internal/web/operations.go) | セッションと無操作期限、操作ごとの入力検査、確認判定、DB 呼び出し、結果の変換。 |
+| [web/static](../internal/web/static/) | 埋め込み HTML、CSS、JavaScript。データ表示と操作、セッションごとの SQL 履歴。 |
 | [executor/session.go](../internal/executor/session.go) | セッションごとの開始・確定・破棄、自動コミット、制御文のエラー処理。 |
 | [storage/transaction.go](../internal/storage/transaction.go) | 書き込み権、文単位の読み取り範囲、表ごとの変更と索引の管理、確定時の一括保存。 |
 | [executor/bind.go](../internal/executor/bind.go)・[plan.go](../internal/executor/plan.go) | 名前解決と型検査、条件式からの検索方法の選択、実行計画の表示。 |
@@ -63,6 +72,31 @@ flowchart LR
 | [storage/compact.go](../internal/storage/compact.go) と [recovery.go](../internal/storage/recovery.go) | 残すレコードの選択、置換前後の検証、置換中断時の復旧。 |
 | [storage/stats.go](../internal/storage/stats.go) | 件数、実ファイル長、直近のコンパクションの前後サイズ。 |
 | [kv/store.go](../internal/kv/store.go) | `-db :memory:` 用。`kv.Store` は `bptree.Tree[string]` の別名で、リーフに値を格納する。終了すると内容を失う。 |
+
+## Web 管理画面とセッション
+
+[操作手順](web-guide.md)・[JSON API](web-api.md)・[2 タブの実習](learning/phase-11.md)
+
+### DB を共有する範囲
+
+`-web` と `-server` は単独でも同時でも使える。`withDB` が一度だけ DB を開き、永続モードでは WAL 復旧を終えてから、`listen` が必要なポートをすべて確保する。片方の待ち受けに失敗したときはもう片方も開始しない。起動後は両サーバーに同じ `*storage.DB` を渡す。TCP の応答は CLI 表示用で、例えば値が `NOT FOUND` のときに未登録と見分けられない。そこで Web は [TCP v1](tcp-protocol.md) を経由せず、`DB.Get` の存在フラグや `executor.Result` の型付きデータから直接応答を作る。ファイル形式やロック、[WAL](#wal) の対象は変えない。
+
+- `Session.View` は通常は確定済みの表、取引中は自分の変更候補も参照する。表の定義と `RowPage` の行は同じ `View` から取得する。ページ間では別の確定が見え得る。表ごとの行数と Key-Value の統計は別々の読み取りになる。
+- キーの新規登録と更新を区別するため、`SetIf` が存在確認から書き込みまでを同じ排他ロックで守る。値の変更検出は行わない。`CompactSizes` は整理とその前後のサイズ取得を一緒に行うので、別セッションの整理結果を取り違えない。
+
+### タブの寿命と取引
+
+HTTP 接続はタブをまたいで再利用される。Cookie もタブ間で共有されるため、ページを開くたびに 32 バイトの乱数からトークンを発行し、ページのメモリにだけ保持する。`X-Terra-Session` が指す `executor.Session` が取引の所有者になる。受付時に一覧をロックして期限を確認し、使用中の印を付けてからロックを放す。処理中に同じセッションの要求が来たら待たせずに拒否する。異なるセッションは TCP も含めて[同じ単一書き手の規則](#排他制御とデッドロックの防止)に従う。
+
+通信の期限 `-timeout` とセッションの無操作期限 `-web-ttl` は別に扱う。操作が終わった時点から無操作時間を測る。未使用のセッションを定期的に、また次の要求を受け付ける際にも調べ、期限切れなら `Session.Close` で未確定の変更を破棄する。タブを閉じる際の通知が届かなくても書き込み権は解放される。HTTP の応答消失は確定の失敗を意味しない。SQL の実行やディスク同期は強制中断せず、更新は自動再送しない。
+
+サーバー終了時は両方の待ち受けを止める。Web 側は新しいセッション操作を止め、`http.Server.Shutdown` で処理の完了を待つ。猶予を過ぎた接続を閉じた場合でも、実行中の DB 操作を待ってから残ったセッションを閉じる。保存障害時も両サーバーの処理を終えてから DB を閉じる。利用者にはファイルパスを含まないエラーを返し、再起動後の照合を促す。
+
+### 入力と表示の境界
+
+- 配信対象は埋め込んだ HTML・CSS・JavaScript に限定する。ループバック IP とポートに合わせて Host、API では Origin も検査し、別サイトのスクリプトに CORS で許可を与えない。認証や TLS はなく、同じ端末のプログラムからのアクセスは防げない。
+- JSON 本文は 1 MiB まで、応答は符号化後 4 MiB まで。重複する名前や不正な文字列を拒否し、キーの意図しない変換を防ぐ。SQL は構文木で種類を判定し、`DROP TABLE`、`UPDATE`、`DELETE FROM` は確認を求める。`EXPLAIN` は計画だけを返す。
+- SQL の NULL は JSON の `null`、整数は十進文字列を持つ `{"int":"…"}` とし、文字列と区別する。HTML のテンプレートは `html/template` で処理し、データはブラウザーのテキストノードに入れる。Content Security Policy でもインラインスクリプトや外部からの読み込みを制限する。
 
 ## TCP とセッション
 
@@ -160,7 +194,7 @@ flowchart TD
 
 ### ACID の保証範囲
 
-| 性質 | v0.10.0 で確認できる範囲 |
+| 性質 | v0.11.0 で確認できる範囲 |
 | --- | --- |
 | 原子性 | 通常動作で複数表の行変更を一括公開または破棄する。保存エラー時は公開を止める。再起動後に旧状態か新状態かは失敗箇所による |
 | 一貫性 | 各文で列数、型、必須列、主キーの一意性、サイズ制限を検査する。複数表の業務上の整合性は利用者が管理する |
@@ -239,8 +273,8 @@ flowchart TD
 
 ## 統計の意味と制約
 
-`STATS` は総レコード数から有効キー数を引いて不要件数を求める。上書きされた SET、削除済みの SET、削除記録が含まれる。ファイルサイズは `Stat().Size()` による論理バイト数で、スキーマ、SQL 行、ロック、一時ファイルを含めない。前後のサイズは現在のセッションの直近の成功時に限り、再起動時は 0 に戻る。メモリ専用時は有効キー数だけを報告し、ほかは 0、`COMPACT` はエラーで入力を継続する。
+`STATS` は総レコード数から有効キー数を引いて不要件数を求める。上書きされた SET、削除済みの SET、削除記録が含まれる。ファイルサイズは `Stat().Size()` による論理バイト数で、スキーマ、SQL 行、ロック、一時ファイルを含めない。前後のサイズは DB を開いてから最後に成功したコンパクションの値であり、再起動時は 0 に戻る。メモリ専用時は有効キー数だけを報告し、ほかは 0、`COMPACT` はエラーで入力を継続する。
 
 整理中は新しいファイルの空き領域、検証中の索引やレコードのメモリが必要になる。旧データに対するハードリンクはその内容を複製しない。整理後もバックアップや記憶装置からの完全な消去は保証しない。
 
-[Phase 10 の学習資料](learning/phase-10.md) · [Phase 10 の検証結果と引き継ぎ](phase-10-handoff.md) · [ロードマップ](roadmap.md)
+[Phase 11 の学習資料](learning/phase-11.md) · [Phase 11 の検証結果と引き継ぎ](phase-11-handoff.md) · [ロードマップ](roadmap.md)

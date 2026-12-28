@@ -1,6 +1,6 @@
 # TerraDB 開発ガイド
 
-新しいチャットで作業を引き継ぐときは、`git status --short --branch` と `git log -1 --oneline` で現在地を確かめます。[開発規約](AGENTS.md)と [Phase 10 の引き継ぎ](docs/phase-10-handoff.md)を読み、手元のブランチに対象の実装が含まれているか確認してください。
+新しいチャットで作業を引き継ぐときは、`git status --short --branch` と `git log -1 --oneline` で現在地を確かめます。[開発規約](AGENTS.md)と [Phase 11 の引き継ぎ](docs/phase-11-handoff.md)を読み、手元のブランチに対象の実装が含まれているか確認してください。
 
 ## 開発を始める
 
@@ -11,11 +11,17 @@ go version
 go run ./cmd/terradb -db :memory:
 ```
 
-`TerraDB v0.10.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`RANGE message message`、`EXIT` を順に入力します。`OK`、`Hello TerraDB`、`message Hello TerraDB` が返り、終了することを確認します。`-db :memory:` では終了時にデータが消え、`COMPACT` は使えません。
+`TerraDB v0.11.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`RANGE message message`、`EXIT` を順に入力します。`OK`、`Hello TerraDB`、`message Hello TerraDB` が返り、終了することを確認します。`-db :memory:` では終了時にデータが消え、`COMPACT` は使えません。
 
 SQL 解析は `LEX SELECT * FROM t;` と `PARSE SELECT * FROM t;` で試せます。表の登録は不要です。[SQL 文法](docs/sql-grammar.md)と [Phase 6 の学習資料](docs/learning/phase-06.md)でエラーの読み方と AST を確認してください。字句解析は `go test -fuzz=FuzzLexer -fuzztime=30s ./internal/sql`、構文解析は `go test -fuzz=FuzzParse -fuzztime=30s ./internal/sql` で追加の入力を生成できます。
 
 SQL 実行は[Phase 7 の学習資料](docs/learning/phase-07.md)の `users` で確認します。`go test -run TestSQLSessions -v ./cmd/terradb` で入力から再起動後の検索まで、`go test -run TestExplainAndIndexAccess -v ./internal/executor` で主キー検索の候補数まで検証できます。
+
+Web 管理画面は `go run ./cmd/terradb -web -web-addr 127.0.0.1:0 -db :memory:` で起動し、ブラウザーで端末に表示された URL を開きます。[2 タブの実習](docs/learning/phase-11.md)で未確定行の見え方を確認します。[静的ファイル](internal/web/static/)は Go に埋め込むため、変更後は再起動します。外部へのポート転送は避けてください。
+
+- `go test -count=1 ./internal/web` で [JSON API](docs/web-api.md)、入力検証、期限切れ、確定後の応答消失を検証します。`go test -count=1 -run TestWeb -v ./cmd/terradb` で起動と TCP との併用、WAL 復旧を確認します。
+- 任意のブラウザー試験は Python 3、Playwright、Chromium がある環境で `python3 scripts/web_e2e.py` を実行します。[再現手順](docs/phase-11-handoff.md#ブラウザーで再現する)を参照してください。
+- 画面変更時は[操作手順](docs/web-guide.md)に沿い、空の結果と取得エラーの区別、更新の確認と取り消し、明暗の切り替え、狭い画面、キーボード操作を実ブラウザーで確認します。画面写真にはテスト用のデータを使い、セッショントークンを含めないでください。
 
 TCP の確認は[操作手順](docs/tcp-guide.md)に沿って行います。`go test -count=1 ./internal/wire` でフレーム境界とクライアントの異常系、`go test -count=1 -run TestTCP -v ./cmd/terradb` で複数接続や子プロセスの動作を確認します。テストは一時 DB とループバックの動的ポートを使います。
 
@@ -38,8 +44,11 @@ WAL の検証には `go test -count=1 -v ./internal/storage -run WAL` を使い�
 gofmt -l .
 go vet ./...
 go test ./...
+go test -count=1 ./...
 go test -race -count=1 ./...
+go test -cover ./...
 go build ./...
+git diff --check
 go run ./cmd/terradb -db :memory:
 ```
 
@@ -47,7 +56,7 @@ go run ./cmd/terradb -db :memory:
 
 [GitHub Actions](.github/workflows/ci.yml) は push とプルリクエストを契機に Go 1.26 系で Linux と Windows の検証を行います。再起動の検証では CLI を複数回起動し、整理前後・再起動後の範囲検索とファイルの縮小、テーブル定義の復元・行の検証をそれぞれ確かめます。SQL の解析とエラー後の継続、行の再検索、表を削除した後に同名のキーが残ること、確定・取り消し・未確定終了を経た行も確認します。Linux では Race Detector を実行します。手元での `-race` には対応環境と C コンパイラが必要です。[Phase 5 の学習資料](docs/learning/phase-05.md)でスキーマと型検証を試せます。[Phase 4 の学習資料](docs/learning/phase-04.md)に索引の検証方法とベンチマークの再現手順があります。
 
-ストレージを変更する場合は[保存形式の仕様](docs/storage-format.md)とテストの固定バイト列を照合し、従来のファイルの扱いを明記します。置換に関わる変更では、途中失敗時も元のデータを取り出せることを確認します。調査中は DB と退避ファイルを保全し、実データを障害テストに使わないでください。スキーマ登録済みの DB は、閉じてから本体と、存在する `-schema`、`-rows` を一緒に保全します。
+ストレージを変更する場合は[保存形式の仕様](docs/storage-format.md)とテストの固定バイト列を照合し、従来のファイルの扱いを明記します。置換に関わる変更では、途中失敗時も元のデータを取り出せることを確認します。調査中は DB と退避ファイルを保全し、実データを障害テストに使わないでください。スキーマ登録済みの DB は、閉じてから本体と、存在する `-schema`、`-rows`、`-terradb.wal` を一緒に保全します。
 
 ## レビューを依頼する
 
