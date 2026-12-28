@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TerraDB | データベース管理</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<aside>
+  <div class="brand">
+    <svg width="35" height="36" viewBox="0 0 36 36" aria-hidden="true">
+      <path fill="#2443be" d="M1 21 18 12 35 21V26L18 35 1 26Z"/>
+      <path fill="#4971f8" d="M1 13 18 4 35 13V18L18 27 1 18Z"/>
+      <path fill="#77aaff" d="M1 10 18 1 35 10 18 19Z"/>
+      <path fill="#3357d9" d="M18 19 35 10V15L18 24Z"/>
+      <path fill="#5785ff" d="M1 10 18 19V24L1 15Z"/>
+    </svg>TerraDB
+  </div>
+  <nav aria-label="ワークスペース">
+    <small>ワークスペース</small>
+    <button data-page="home" data-icon="grid" aria-current="page">ダッシュボード</button>
+    <button data-page="tables" data-icon="table">テーブル</button>
+    <button data-page="sql" data-icon="terminal">SQL エディター</button>
+    <button data-page="kv" data-icon="key">Key-Value</button>
+    <button data-page="storage" data-icon="disk">ストレージ</button>
+  </nav>
+  <footer>
+    <div class="line"><span data-icon="clock">セッション期限</span><strong id="expiry">—</strong></div>
+    <button id="logout" data-icon="power">セッションを終了</button>
+    <div class="muted version">{{.}}</div>
+  </footer>
+</aside>
+<div class="workspace">
+  <header>
+    <div class="db"><span data-icon="db" id="dbname">TerraDB</span><span id="connection" role="status">接続中</span></div>
+    <div class="actions">
+      <button id="tx" data-icon="branch" aria-haspopup="dialog">取引状態</button>
+      <button id="refresh" data-icon="reload" title="更新" aria-label="更新"></button>
+      <button id="theme" title="テーマ切り替え" aria-label="ダークモード"></button>
+    </div>
+  </header>
+  <main>
+    <noscript>利用するには JavaScript を有効にしてください。</noscript>
+    <div class="line title">
+      <h1 tabindex="-1">ダッシュボード</h1>
+      <button id="openSQL" data-icon="terminal" class="primary">SQL エディター</button>
+    </div>
+    <div id="message" role="alert" hidden></div>
+    <div class="panel reconnect" hidden><p id="reason"></p><button id="connect" class="primary">接続する</button></div>
+    <div id="pages">
+      <section id="home">
+        <div class="metrics">
+          <div class="panel"><span data-icon="table">テーブル数</span><strong id="tableCount">—</strong></div>
+          <div class="panel"><span data-icon="rows">総行数</span><strong id="rowCount">—</strong></div>
+          <div class="panel"><span data-icon="key">Key-Value 件数</span><strong id="keyCount">—</strong></div>
+          <div class="panel"><span data-icon="disk">ファイルサイズ</span><strong id="size">—</strong></div>
+        </div>
+        <div class="overview">
+          <article class="panel">
+            <div class="line bar"><h2 data-icon="table">テーブル一覧</h2><button id="openTables" class="link">すべて表示 →</button></div>
+            <div id="summary"></div>
+          </article>
+          <article class="panel">
+            <div class="line bar"><h2 data-icon="pie">レコード内訳</h2><button id="openStorage" class="link">詳細 →</button></div>
+            <div class="chart">
+              <svg viewBox="0 0 120 120" aria-hidden="true">
+                <circle cx="60" cy="60" r="52" pathLength="100"/>
+                <circle id="live" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="0 100"/>
+              </svg>
+              <div><strong id="records">—</strong><small>総レコード数</small></div>
+            </div>
+            <div class="legend">
+              <div class="line"><span>有効なレコード</span><b id="activeKeys">—</b></div>
+              <div class="line"><span>不要なレコード</span><b id="obsolete">—</b></div>
+            </div>
+          </article>
+        </div>
+        <div class="line note"><span id="mode"></span><span id="updated"></span></div>
+      </section>
+      <section id="tables" hidden>
+        <div class="panel">
+          <div class="bar line">
+            <select id="table" aria-label="テーブルを選択"></select>
+            <div class="actions">
+              <button id="rows" data-icon="rows" aria-pressed="true">行データ</button>
+              <button id="schema" data-icon="table" aria-pressed="false">テーブル定義</button>
+            </div>
+          </div>
+          <div id="contents"></div>
+          <div class="bar line" id="tablePages"></div>
+        </div>
+      </section>
+      <section id="sql" hidden>
+        <div class="panel">
+          <div class="bar line">
+            <h2 data-icon="terminal">クエリ</h2>
+            <div class="actions">
+              <button data-icon="clock" id="history">履歴</button>
+              <button id="clear" data-icon="clear">クリア</button>
+            </div>
+          </div>
+          <div class="editor">
+            <pre aria-hidden="true" id="numbers">1</pre>
+            <textarea id="query" spellcheck="false" aria-label="SQL" placeholder="SQL を入力してください（1 回に 1 文）" wrap="off" autocomplete="off"></textarea>
+          </div>
+          <div class="bar line">
+            <small>Ctrl / ⌘ + Enter で実行</small>
+            <div class="actions">
+              <button id="explain" data-icon="branch">EXPLAIN</button>
+              <button id="run" data-icon="play" class="primary">実行</button>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="bar line"><h2 data-icon="rows">実行結果</h2><strong id="affected"></strong></div>
+          <div id="result"><p class="empty">SQL を実行すると、ここに結果が表示されます。</p></div>
+        </div>
+      </section>
+      <section id="kv" hidden>
+        <div class="kv-layout">
+          <div class="panel">
+            <div class="bar line"><h2 data-icon="key">キー一覧</h2><button id="new" data-icon="plus">新規登録</button></div>
+            <form id="search">
+              <div class="actions"><input type="search" id="filter" placeholder="キーを部分検索" aria-label="キーを部分検索"><button data-icon="search">検索</button></div>
+              <details><summary>範囲検索</summary>
+                <div class="actions">
+                  <textarea id="start" rows="1" placeholder="開始キー" aria-label="開始キー"></textarea>
+                  <textarea id="end" rows="1" placeholder="終了キー" aria-label="終了キー"></textarea>
+                </div>
+              </details>
+            </form>
+            <div id="keys"></div>
+            <div class="bar line" id="keyPages"></div>
+          </div>
+          <div class="panel">
+            <div class="bar line"><h2 data-icon="edit">キーと値</h2><strong id="found"></strong></div>
+            <div class="fields">
+              <label>キー<textarea id="key" rows="2" spellcheck="false"></textarea></label>
+              <button id="get" data-icon="search">値を取得</button>
+              <label>値<textarea id="value" rows="6" spellcheck="false"></textarea></label>
+              <label><input type="checkbox" id="escaped"> JSON 文字列で編集（改行・制御文字）</label>
+              <div class="line">
+                <button id="delete" data-icon="trash" class="danger">削除</button>
+                <button id="save" data-icon="save" class="primary">登録</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="storage" hidden>
+        <div class="panel">
+          <div class="bar line"><h2 data-icon="disk">ストレージ統計</h2><small>STATS</small></div>
+          <dl id="stats"></dl>
+        </div>
+        <div class="panel">
+          <div class="bar line"><h2 data-icon="layers">コンパクション</h2><button id="compact" class="primary">COMPACT を実行</button></div>
+          <div class="fields">
+            <p id="compactNote"></p>
+            <strong id="compactResult"></strong>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+<dialog id="transaction" aria-labelledby="txHeading">
+  <div class="bar line"><h2 id="txHeading">トランザクション</h2><button class="dismiss" aria-label="閉じる" data-icon="x"></button></div>
+  <div class="fields">
+    <strong id="txState"></strong>
+    <p id="txInfo"></p>
+    <div class="actions">
+      <button id="begin" class="primary">BEGIN</button>
+      <button id="rollback">ROLLBACK</button>
+      <button id="commit" class="primary">COMMIT</button>
+    </div>
+  </div>
+</dialog>
+<dialog id="historyPanel" aria-labelledby="historyTitle">
+  <div class="bar line"><h2 id="historyTitle">実行履歴</h2><button class="dismiss" aria-label="閉じる" data-icon="x"></button></div>
+  <div id="entries"></div>
+</dialog>
+<dialog id="confirm" aria-labelledby="question">
+  <form method="dialog" class="fields">
+    <h2 id="question"></h2><pre id="detail"></pre>
+    <div class="actions"><button value="cancel" autofocus>キャンセル</button><button value="ok" class="primary">続行</button></div>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<div id="loading" role="status" hidden>処理中…</div>
+</body>
+</html>
