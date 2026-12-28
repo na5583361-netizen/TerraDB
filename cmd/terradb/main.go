@@ -10,19 +10,39 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/na5583361-netizen/TerraDB/internal/executor"
 	"github.com/na5583361-netizen/TerraDB/internal/storage"
+	"github.com/na5583361-netizen/TerraDB/internal/web"
 )
 
-const version = "TerraDB v0.10.0"
+const version = "TerraDB v0.11.0"
+
+func validAddress(addr string, client bool) bool {
+	ap, err := netip.ParseAddrPort(addr)
+	return err == nil && ap.Addr().IsLoopback() && ap.Addr().Zone() == "" && (!client || ap.Port() != 0)
+}
+
+// Expose only the basename. A Unix file may have the same basename as
+// the special mode, even though its path selects persistent storage.
+func webName(path string) string {
+	name := filepath.Base(path)
+	if name == ":memory:" && path != ":memory:" {
+		return "./:memory:"
+	}
+	return name
+}
 
 func main() {
 	path := flag.String("db", "terradb.db", "database file or :memory: for a temporary database")
 	server := flag.Bool("server", false, "serve one shared DB over loopback TCP")
+	admin := flag.Bool("web", false, "serve Web admin over loopback HTTP")
+	webAddr := flag.String("web-addr", "127.0.0.1:8088", "Web loopback IP:port (port 0 selects a free port)")
+	ttl := flag.Duration("web-ttl", 10*time.Minute, "Web session idle timeout")
 	client := flag.Bool("client", false, "connect to a TerraDB TCP server")
 	addr := flag.String("addr", "127.0.0.1:7432", "loopback IP:port (server port 0 selects a free port)")
 	timeout := flag.Duration("timeout", 2*time.Minute, "server read/write or client dial/round-trip timeout")
@@ -30,26 +50,34 @@ func main() {
 	flag.Parse()
 	given := make(map[string]bool)
 	flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	if flag.NArg() != 0 || *path == "" || (*server && *client) ||
+	if flag.NArg() != 0 || *path == "" || ((*server || *admin) && *client) ||
 		(*client && given["db"]) || (!*client && given["exec"]) ||
-		(!*server && !*client && (given["addr"] || given["timeout"])) {
+		(!*server && !*client && given["addr"]) ||
+		(!*admin && (given["web-addr"] || given["web-ttl"])) ||
+		(!*server && !*client && !*admin && given["timeout"]) {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if *server || *client {
-		ap, err := netip.ParseAddrPort(*addr)
-		if err != nil || !ap.Addr().IsLoopback() || (*client && ap.Port() == 0) || *timeout <= 0 {
-			fmt.Fprintln(os.Stderr, "terradb: use a loopback IP:port and positive timeout (port 0 is server-only)")
-			os.Exit(2)
-		}
+	if *timeout <= 0 || *ttl <= 0 ||
+		((*server || *client) && !validAddress(*addr, *client)) ||
+		(*admin && !validAddress(*webAddr, false)) {
+		fmt.Fprintln(os.Stderr, "terradb: use a loopback IP:port and positive timeouts (port 0 is server-only)")
+		os.Exit(2)
 	}
 
 	var err error
 	switch {
-	case *server:
+	case *server || *admin:
+		if !*server {
+			*addr = ""
+		}
+		if !*admin {
+			*webAddr = ""
+		}
+		cfg := web.Config{Version: version, Name: webName(*path), Timeout: *timeout, TTL: *ttl}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		err = withDB(*path, func(db *storage.DB) error {
-			return listen(ctx, *addr, db, *timeout, os.Stdout)
+			return listen(ctx, db, *addr, *webAddr, cfg, os.Stdout)
 		})
 		stop()
 	case *client:

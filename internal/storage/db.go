@@ -225,6 +225,25 @@ func (db *DB) Set(key, value string) error {
 	if err := db.canWriteKeys(); err != nil {
 		return err
 	}
+	return db.set(key, value)
+}
+
+// SetIf checks presence and writes under one lock. A false result without
+// an error means the key no longer meets the caller's precondition.
+func (db *DB) SetIf(key, value string, mustExist bool) (bool, error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if err := db.canWriteKeys(); err != nil {
+		return false, err
+	}
+	if db.exists(key) != mustExist {
+		return false, nil
+	}
+	err := db.set(key, value)
+	return err == nil, err
+}
+
+func (db *DB) set(key, value string) error {
 	if db.file == nil {
 		// The tree keeps the original key even when its value is replaced.
 		db.memory.Set(strings.Clone(key), value)
@@ -319,6 +338,10 @@ func (db *DB) Range(start, end string, visit func(key, value string) error) erro
 func (db *DB) Exists(key string) bool {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
+	return db.exists(key)
+}
+
+func (db *DB) exists(key string) bool {
 	if db.file == nil {
 		return db.memory.Exists(key)
 	}

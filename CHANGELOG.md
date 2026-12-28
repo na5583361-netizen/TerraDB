@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Phase 11 — Web administration (v0.11.0)
+
+- Added a loopback-only `-web` server with an embedded Japanese dashboard, paged table browser, SQL editor, key-value editor and storage controls. Use `-server -web` to share a single database with TCP clients.
+- Added a [JSON API](docs/web-api.md) that preserves 64-bit integers, nulls and whitespace. Each tab has an expiring session. A single writer still covers all sessions. Unfinished transactions roll back on session close, expiry or shutdown.
+- Validate the host, origin, session token, JSON and size limits. Require confirmation for destructive operations. A missing response can still mean a committed change. The console does not retry writes automatically.
+- Kept the CLI, TCP v1, on-disk formats and WAL recovery scope. See the [guide](docs/web-guide.md), [Japanese lesson](docs/learning/phase-11.md) and [verification notes](docs/phase-11-handoff.md).
+
 ### Phase 10 — TCP server and client (v0.10.0)
 
 - Added loopback-only `-server` and `-client` modes, a single-command `-exec` option and a [versioned TCP protocol](docs/tcp-protocol.md) for multiline SQL and key-value commands. The default mode remains the local CLI.

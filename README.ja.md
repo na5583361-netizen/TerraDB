@@ -2,9 +2,32 @@
 
 [English](README.md) · [設計書](docs/architecture.md) · [ロードマップ](docs/roadmap.md) · [変更履歴](CHANGELOG.md)
 
-TerraDB は、Go 標準ライブラリだけでデータベースを一から作り、内部構造を学ぶプロジェクトです。**Phase 10（v0.10.0）** では、複数のプロセスから TCP で 1 つの DB を共有できます。接続ごとに SQL セッションを分け、永続モードの行変更には引き続き Phase 9 の WAL を使います。Key-Value 本体、表定義、SQL 行の保存形式は従来どおりです。
+TerraDB は、Go 標準ライブラリだけでデータベースを一から作り、内部構造を学ぶプロジェクトです。**Phase 11（v0.11.0）** で日本語の Web 管理画面を追加しました。ブラウザーのタブと TCP 接続ごとに SQL セッションを分け、1 つの DB を共有できます。TCP プロトコル v1、Key-Value 本体、表定義、SQL 行、WAL の形式は従来どおりです。
 
-**WAL が残っている DB を旧版で開かないでください。** 先に v0.10 で開いて行を確認し、正常終了します。[復旧手順](docs/recovery.md)・[WAL の実習](docs/learning/phase-09.md)
+**WAL が残っている DB を旧版で開かないでください。** 先に v0.11 で開いて行を確認し、正常終了します。[復旧手順](docs/recovery.md)・[WAL の実習](docs/learning/phase-09.md)
+
+## ブラウザーで操作する
+
+Go 1.26.0 以上でリポジトリのルートから起動します。HTML、CSS、JavaScript は実行ファイルに組み込むため、Node.js、npm、CDN は不要です。
+
+```sh
+go run ./cmd/terradb -web -db :memory:
+```
+
+同じマシンのブラウザーで表示されたアドレス（既定は `http://127.0.0.1:8088`）を開きます。**SQL エディター** で次の SQL を Ctrl+Enter で **1 文ずつ** 実行します。**テーブル** で `shelf` を選ぶと定義と行が分かります。ダッシュボードで行数を確認できます。**Key-Value** でキーを操作し、**ストレージ** で Key-Value 本体の物理レコードを確認できます。
+
+```sql
+CREATE TABLE shelf (id INT PRIMARY KEY, qty INT NOT NULL);
+INSERT INTO shelf VALUES (1, 8);
+SELECT * FROM shelf;
+```
+
+- Ctrl+C で終了します。メモリ上の DB は終了すると消えます。永続化して TCP も使うときは、未使用のパスで `go run ./cmd/terradb -server -web -db sample.db` として **1 プロセスで** 起動し、別の端末から `-client` で接続します。HTTP の空きポートを選ぶには `-web-addr 127.0.0.1:0` を付けます。
+- **信頼できる環境でのみ使い、外部へポートを転送しないでください。** どちらもループバック限定で認証・TLS はありません。同じマシンのほかのプログラムからも更新できます。
+- SQL 履歴はページのメモリ内に保持します。Web セッションの無操作期限は既定で `-web-ttl 10m` です。期限切れで未確定変更は破棄されます。確定後に応答だけ失われることがあるので、再実行前にデータを確認してください。WAL の対象は永続モードの SQL 行変更だけです。
+- JSON 要求は 1 MiB、応答は 4 MiB までです。SQL の結果は先頭 100 行まで表示します。大きな表は「テーブル」でページを切り替えて確認します。
+
+[Web 操作手順](docs/web-guide.md) · [JSON API](docs/web-api.md) · [2 タブで試す教材](docs/learning/phase-11.md)
 
 ## TCP で別プロセスから使う
 
@@ -66,7 +89,7 @@ Linux または Windows で Go 1.26.0 以上を用意し、リポジトリのル
 go run ./cmd/terradb -db users.db
 ```
 
-`TerraDB v0.10.0` と表示されたら、次の順に入力します。
+`TerraDB v0.11.0` と表示されたら、次の順に入力します。
 
 ```sql
 CREATE TABLE users (
@@ -180,7 +203,7 @@ EXIT
 go run ./cmd/terradb -db sensors.db
 ```
 
-`TerraDB v0.10.0` と表示されたら、次の順で入力し、範囲検索の結果とコンパクション前後の統計を確認します。
+`TerraDB v0.11.0` と表示されたら、次の順で入力し、範囲検索の結果とコンパクション前後の統計を確認します。
 
 ```text
 SET sensor:1 23.5 C
@@ -240,13 +263,13 @@ EXIT
 | `HELP` | コマンドの使い方 |
 | `EXIT` | セッションを終了。標準入力の終了（EOF）でも終了 |
 
-Key-Value の操作は 1 行に 1 コマンドを入力します。コマンド名の大文字・小文字は区別せず、キーは区別します。Key-Value のキーと値には日本語を使えます。キーに空白は使えません。
+CLI での Key-Value の操作は 1 行に 1 コマンドを入力します。コマンド名の大文字・小文字は区別せず、キーは区別します。Key-Value のキーと値には日本語を使えます。キーに空白は使えません。
 
 `SET 挨拶 こんにちは 世界` のように、値に空白を含められます。キーの後の区切り空白は読み飛ばし、値の途中と末尾の空白は保持します。`SET` では引用符もそのまま値に含まれます。値の省略や不正なコマンドには `ERR` で応答し、次の入力を受け付けます。
 
 `RANGE` の条件は `start <= key <= end` です。両端のキーは未登録でも指定できます。`start > end` の場合も該当なしとして `(empty)` を返します。`KEYS` と同じく Go の文字列比較順（バイト列の辞書順）で、大文字・小文字の変換、Unicode 正規化、数値化は行いません。例えば `sensor:1`、`sensor:10`、`sensor:2` の順です。キーと値の間には半角空白を 1 個入れます。ローカル CLI では 1 件ずつ出力するため、途中で読み出しや出力に失敗した場合は、先に表示された行を残してセッションを終了します。
 
-`STATS` のサイズの単位はバイトです。コンパクション前後のサイズは同じセッションで最後に成功したときの記録で、再起動すると両方とも 0 に戻ります。メモリ専用モードでは有効キー数以外がすべて 0 になり、`COMPACT` はエラーを返して次の入力を待ちます。
+`STATS` のサイズの単位はバイトです。コンパクション前後のサイズは DB を開いてから最後に成功したときの記録で、再起動すると両方とも 0 に戻ります。メモリ専用モードでは有効キー数以外がすべて 0 になり、`COMPACT` はエラーを返して次の入力を待ちます。
 
 ## ストレージの仕組み
 
@@ -268,11 +291,11 @@ Key-Value の操作は 1 行に 1 コマンドを入力します。コマンド�
 
 [Phase 8 の学習資料](docs/learning/phase-08.md)では、2 行の在庫移動を例に排他制御と ACID の範囲を確認します。[Phase 7 の学習資料](docs/learning/phase-07.md)では SQL の入力から実行計画の作成、主キー検索、結果の表示までをたどります。[Phase 5 の学習資料](docs/learning/phase-05.md)では、型検証の流れと、定義を保存して再起動する手順を確認できます。[Phase 4 の学習資料](docs/learning/phase-04.md)では B+ 木の分割・削除と性能測定を扱います。
 
-`go test ./...` で SQL の解析と実行、スキーマ、B+ 木、ストレージ、CLI、TCP、再起動、異常系を検証できます。[CI](.github/workflows/ci.yml) は Linux と Windows で CLI を複数回起動し、範囲検索、コンパクション、再起動後の定義と型検証、SQL の実行、確定・取り消し・未確定終了後の復元を確認します。Linux では `go test -race -count=1 ./...` も実行します。
+`go test ./...` で SQL の解析と実行、スキーマ、B+ 木、ストレージ、CLI、TCP、HTTP、再起動、異常系を検証できます。[CI](.github/workflows/ci.yml) は Linux と Windows で CLI を複数回起動し、範囲検索、コンパクション、再起動後の定義と型検証、SQL の実行、確定・取り消し・未確定終了後の復元を確認します。Linux では `go test -race -count=1 ./...` も実行します。
 
 今後の予定は[ロードマップ](docs/roadmap.md)を参照してください。将来は、別プロジェクトのクラウドストレージ TerraDrive でメタデータ管理に使うことも想定しています。
 
-[設計書](docs/architecture.md) · [開発ガイド](CONTRIBUTING.md) · [Phase 10 の引き継ぎ](docs/phase-10-handoff.md)
+[設計書](docs/architecture.md) · [開発ガイド](CONTRIBUTING.md) · [Phase 11 の引き継ぎ](docs/phase-11-handoff.md)
 
 ## ライセンス
 

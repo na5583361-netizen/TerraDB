@@ -31,12 +31,7 @@ func TestTCPProcesses(t *testing.T) {
 	preparePendingWAL(t, path)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	child := func(args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestTCPProcesses$", "--"}, args...)...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "TERRADB_TEST_CLI=1")
-		return cmd
-	}
+	child := func(args ...string) *exec.Cmd { return cliChild(ctx, dir, args...) }
 	for _, args := range [][]string{
 		{"-server", "-addr", "0.0.0.0:0"}, {"-client", "-db", path}, {"-client", "-server"}, {"-client", "-timeout", "0"},
 	} {
@@ -47,22 +42,8 @@ func TestTCPProcesses(t *testing.T) {
 	}
 
 	srv := child("-server", "-db", path, "-addr", "127.0.0.1:0")
-	stdout, err := srv.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stderr bytes.Buffer
-	srv.Stderr = &stderr
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if srv.ProcessState == nil {
-			srv.Process.Kill()
-			srv.Wait()
-		}
-	}()
-	line, err := bufio.NewReader(stdout).ReadString('\n')
+	stdout, stderr := startChild(t, srv)
+	line, err := stdout.ReadString('\n')
 	addr, ok := strings.CutPrefix(strings.TrimSpace(line), version+" listening on ")
 	if err != nil || !ok {
 		srv.Process.Kill()
@@ -83,6 +64,41 @@ func TestTCPProcesses(t *testing.T) {
 	if err == nil || !strings.Contains(string(out), "ERR transaction: transaction already active") {
 		t.Fatalf("script should stop before COMMIT: %q %v", out, err)
 	}
+	stopChild(t, ctx, srv, stderr)
+	if got := sessionAt(t, path, "GET a\nSELECT n FROM t"); got != "saved\nn\n-\n7\n(1 row)\n" {
+		t.Fatalf("reopen: %q", got)
+	}
+}
+
+func cliChild(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestTCPProcesses$", "--"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "TERRADB_TEST_CLI=1")
+	return cmd
+}
+
+func startChild(t *testing.T, srv *exec.Cmd) (*bufio.Reader, *bytes.Buffer) {
+	t.Helper()
+	stdout, err := srv.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	srv.Stderr = &stderr
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if srv.ProcessState == nil {
+			srv.Process.Kill()
+			srv.Wait()
+		}
+	})
+	return bufio.NewReader(stdout), &stderr
+}
+
+func stopChild(t *testing.T, ctx context.Context, srv *exec.Cmd, stderr *bytes.Buffer) {
+	t.Helper()
 	// Windows cannot send Interrupt to another process via os.Process.
 	if runtime.GOOS == "windows" {
 		if err := srv.Process.Kill(); err != nil {
@@ -93,9 +109,6 @@ func TestTCPProcesses(t *testing.T) {
 	}
 	if err := srv.Wait(); (err != nil && runtime.GOOS != "windows") || stderr.Len() != 0 || ctx.Err() != nil {
 		t.Fatalf("shutdown: %v %s", err, stderr.String())
-	}
-	if got := sessionAt(t, path, "GET a\nSELECT n FROM t"); got != "saved\nn\n-\n7\n(1 row)\n" {
-		t.Fatalf("reopen: %q", got)
 	}
 }
 

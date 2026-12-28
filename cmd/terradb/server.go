@@ -13,21 +13,60 @@ import (
 
 	"github.com/na5583361-netizen/TerraDB/internal/executor"
 	"github.com/na5583361-netizen/TerraDB/internal/storage"
+	"github.com/na5583361-netizen/TerraDB/internal/web"
 	"github.com/na5583361-netizen/TerraDB/internal/wire"
 )
 
 const maxConnections = 64
 
-func listen(ctx context.Context, addr string, db *storage.DB, timeout time.Duration, out io.Writer) error {
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
+// Bind every requested listener before starting either service. An empty
+// address disables that service. A failure stops both and we join their
+// sessions before withDB releases the shared file lock.
+func listen(ctx context.Context, db *storage.DB, tcpAddr, webAddr string, cfg web.Config, out io.Writer) error {
+	var tcp, http net.Listener
+	var err error
+	if tcpAddr != "" {
+		tcp, err = net.Listen("tcp", tcpAddr)
+		if err != nil {
+			return err
+		}
+		defer tcp.Close()
 	}
-	if _, err := fmt.Fprintln(out, version, "listening on", ln.Addr()); err != nil {
-		ln.Close()
-		return err
+	if webAddr != "" {
+		http, err = net.Listen("tcp", webAddr)
+		if err != nil {
+			return err
+		}
+		defer http.Close()
 	}
-	return serve(ctx, ln, db, timeout)
+	if tcp != nil {
+		if _, err := fmt.Fprintln(out, version, "listening on", tcp.Addr()); err != nil {
+			return err
+		}
+	}
+	if http != nil {
+		if _, err := fmt.Fprintln(out, version, "web listening on", "http://"+http.Addr().String()); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var services sync.WaitGroup
+	var tcpErr, webErr error
+	if tcp != nil {
+		services.Go(func() {
+			defer cancel()
+			tcpErr = serve(ctx, tcp, db, cfg.Timeout)
+		})
+	}
+	if http != nil {
+		services.Go(func() {
+			defer cancel()
+			webErr = web.Serve(ctx, http, db, cfg)
+		})
+	}
+	services.Wait()
+	return errors.Join(tcpErr, webErr)
 }
 
 // serve owns the listener and connections. The caller can close the shared
