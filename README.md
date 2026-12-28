@@ -2,9 +2,11 @@
 
 [日本語](README.ja.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Changelog](CHANGELOG.md)
 
-TerraDB is a database built from scratch using the Go standard library. **Phase 11 (v0.11.0)** adds a Japanese web console. Browser tabs and TCP clients can now work with the same database, each in its own SQL session. TCP protocol v1, the key-value, schema and row files, and the WAL format are unchanged.
+TerraDB is a database built from scratch using the Go standard library. **Phase 12 (v0.12.0, development)** reduces the cost of listing keys in the Japanese web console. For the first 25 of 10,000 keys, the in-memory operation allocated 1,144 bytes per request in our benchmark, down from 164,984. This excludes HTTP and JSON response encoding. Browser tabs and TCP clients share one database with separate SQL sessions. The Web API, TCP v1 and file formats are unchanged.
 
-**Never open a database with a pending WAL in an older version.** Reopen with v0.11 first, verify the data and close cleanly. Keep all companion files together. The WAL covers SQL row changes only. OS crashes and power loss are outside the tested scope.
+[Measurements and reproduction](docs/performance.md) · [Release checklist](docs/release-checklist.md) · [Walkthrough](docs/learning/phase-12.md) (Japanese)
+
+**Never open a database with a pending WAL in an older version.** Reopen with v0.12 first, verify the data and close cleanly. Keep all companion files together. The WAL covers SQL row changes only. OS crashes and power loss are outside the tested scope.
 
 ## Explore the database in a browser
 
@@ -88,7 +90,7 @@ On Linux or Windows with Go 1.26.0 or later, run this command from the repositor
 go run ./cmd/terradb -db users.db
 ```
 
-When `TerraDB v0.11.0` appears, enter the following statements.
+When `TerraDB v0.12.0` appears, enter the following statements.
 
 ```sql
 CREATE TABLE users (
@@ -202,7 +204,7 @@ Choose an unused filename on a local file system that supports hard links.
 go run ./cmd/terradb -db sensors.db
 ```
 
-After `TerraDB v0.11.0` appears, enter these commands to check a range and compare the file before and after compaction.
+After `TerraDB v0.12.0` appears, enter these commands to check a range and compare the file before and after compaction.
 
 ```text
 SET sensor:1 23.5 C
@@ -270,14 +272,14 @@ Sizes are in bytes. The two compaction sizes reset to zero on restart. In memory
 
 ## How storage works
 
-- **Key-value writes and reads.** The [storage layer](internal/storage/db.go) appends each change and waits for `File.Sync` before updating the index and returning `OK`. A deletion appends a marker. For a live key, `GET` reads and validates the record at the indexed byte offset. `RANGE` finds the lower bound once, then follows linked leaves and performs the same record checks for each match. `KEYS` follows those links without sorting or reading values.
+- **Key-value writes and reads.** The [storage layer](internal/storage/db.go) appends each change and waits for `File.Sync` before updating the index and returning `OK`. A deletion appends a marker. For a live key, `GET` reads and validates the record at the indexed byte offset. `RANGE` finds the lower bound once, then follows linked leaves and performs the same record checks for each match. `KEYS` follows those links without sorting or reading values. The web console copies only the requested page. Substring searches still scan the specified range to count all matches.
 - **Restart.** TerraDB validates the file and rebuilds the index in record order, checking each record's CRC32. It leaves an existing empty, damaged or incompatible file unchanged if validation fails. [File format v1](docs/storage-format.md) is shared with Phases 2–7. The tree is rebuilt on open and never written to the file.
 - **Compaction.** TerraDB scans the source in file order, copies only the latest `SET` for each live key into a temporary file in the same directory, then syncs and verifies it before replacing the original. The index switches to the new record locations.
 - **SQL rows.** `PATH-schema` stores names and types in the Phase 5 format. The optional `PATH-rows` snapshot contains rows, primary key declarations and nullability. A commit with row changes saves one complete snapshot, removing it when no row groups remain. On startup, TerraDB checks its CRC32 and definitions and rebuilds the primary key indexes. `KEYS`, `RANGE`, `COUNT`, `STATS` and `COMPACT` cover key-value data only.
 
 ## Limits and data safety
 
-- **Close the database and back up `PATH`, `PATH-schema` `PATH-rows` and `PATH-terradb.wal` together, including every file that exists.** A lost `PATH-rows` file is indistinguishable from a legacy database with no SQL rows. Versions before v0.7.0 cannot see the rows or their extended constraints. Reserve `-schema`, `-rows` and their `-*.tmp` files for TerraDB.
+- **Close the database and back up `PATH`, `PATH-schema`, `PATH-rows` and `PATH-terradb.wal` together, including every file that exists.** A lost `PATH-rows` file is indistinguishable from a legacy database with no SQL rows. Versions before v0.7.0 cannot see the rows or their extended constraints. Reserve `-schema`, `-rows` and their `-*.tmp` files for TerraDB.
 - SQL rows are held in memory. Both modes limit a database to 1,048,576 cells and a 64 MiB encoded row snapshot. Large reads and updates can require additional memory.
 - Only one process can open a database at a time. Reserve the suffixes `-terradb.lock` and `-compact.bak` for TerraDB. Compaction requires space for the new file and uses a hard link to retain the original during replacement. After an interruption, reopen the same path with its backup in place. See the [recovery procedure](docs/storage-format.md#コンパクション中断時の復旧).
 - Persistent keys are limited to 64 KiB and values to 16 MiB. The [CLI](cmd/terradb/main.go) accepts up to 17 MiB per line including line endings. The assembled `CREATE TABLE` statement also has a 17 MiB limit.
@@ -285,7 +287,7 @@ Sizes are in bytes. The two compaction sizes reset to zero on restart. In memory
 
 ## Development
 
-Start with [AGENTS.md](AGENTS.md), the [design](docs/architecture.md) and the [Phase 11 handoff](docs/phase-11-handoff.md). The [Japanese transaction walkthrough](docs/learning/phase-08.md) explains isolation, locks and ACID with a two-row example. The [Phase 4 walkthrough](docs/learning/phase-04.md) explains the B+ tree and benchmarks.
+Start with [AGENTS.md](AGENTS.md), the [design](docs/architecture.md) and the [Phase 12 handoff](docs/phase-12-handoff.md). The [Japanese transaction walkthrough](docs/learning/phase-08.md) explains isolation, locks and ACID with a two-row example. The [Phase 4 walkthrough](docs/learning/phase-04.md) explains the B+ tree and benchmarks.
 
 Run `go test ./...` for SQL, schema, tree, storage, CLI, TCP, HTTP and failure tests. [CI](.github/workflows/ci.yml) checks Linux and Windows, including separate CLI processes for restarts, range queries, compaction, schema validation, SQL execution and transaction boundaries. Linux also runs `go test -race -count=1 ./...`.
 

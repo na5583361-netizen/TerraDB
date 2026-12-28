@@ -1,6 +1,6 @@
 # TerraDB TCP プロトコル v1
 
-TerraDB v0.10.0 のローカル通信用。認証・暗号化・アクセス制御はない。サーバーとクライアントはループバック IP を指定する。[起動手順](tcp-guide.md)・[通信処理](../internal/wire/frame.go)・[サーバー](../cmd/terradb/server.go)
+TerraDB v0.10.0 から v0.12.0 まで共通のローカル通信仕様。認証・暗号化・アクセス制御はない。サーバーとクライアントはループバック IP を指定する。[起動手順](tcp-guide.md)・[通信処理](../internal/wire/frame.go)・[サーバー](../cmd/terradb/server.go)
 
 ## メッセージの境界
 
