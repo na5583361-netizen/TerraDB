@@ -3,7 +3,9 @@ package storage
 import (
 	"errors"
 	"math"
+	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/na5583361-netizen/TerraDB/internal/schema"
@@ -79,5 +81,81 @@ func TestSetIfConcurrentCreate(t *testing.T) {
 	}
 	if ok, err := db.SetIf("key", "new", true); !ok || err != nil {
 		t.Fatalf("updating an empty value: %t, %v", ok, err)
+	}
+}
+
+func TestKeyPageAfterReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pages.db")
+	withDB(t, path, func(db *DB) {
+		for _, key := range []string{"c", "a", "ba", "b", "d", "b", "bc", "\xff"} {
+			if err := db.Set(key, "value"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ok, err := db.Delete("c"); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		if err := db.Compact(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	withDB(t, path, func(db *DB) {
+		db.file = failingReaderAt{db.file} // Listing must never fetch values.
+		tx := beginTx(t, db)
+		for _, tc := range []struct {
+			start, end, search string
+			offset, limit      int
+			want               []string
+			total              int
+		}{
+			{"", "", "", 1, math.MaxInt, []string{"b", "ba", "bc", "d", "\xff"}, 6},
+			{"", "", "", math.MaxInt, 1, []string{}, 6},
+			{"ab", "c", "b", 1, 1, []string{"ba"}, 3},
+			{"b", "b", "", 0, 1, []string{"b"}, 1},
+			{"d", "", "", 0, 2, []string{"d", "\xff"}, 2},
+			{"", "", "b", math.MaxInt, 1, []string{}, 3},
+			{"", "bc", "", 0, 0, []string{}, 4},
+			{"", "", "", -1, 1, nil, 0},
+			{"", "", "b", 0, -1, nil, 0},
+		} {
+			page, total := db.KeyPage(tc.start, tc.end, tc.search, tc.offset, tc.limit)
+			if !reflect.DeepEqual(page, tc.want) || total != tc.total {
+				t.Fatalf("%+v: got %#v, total %d", tc, page, total)
+			}
+		}
+		if err := db.Set("blocked", ""); !errors.Is(err, ErrTransaction) {
+			t.Fatalf("lost write reservation: %v", err)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestConcurrentKeyPages(t *testing.T) {
+	var db DB
+	if err := db.Set("b", ""); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for _, end := range []string{"", "b"} {
+		wg.Go(func() {
+			for range 1000 {
+				page, total := db.KeyPage("", end, "", 0, 1)
+				if len(page) != 1 || !(total == 1 && page[0] == "b" || total == 2 && page[0] == "a") {
+					t.Errorf("inconsistent page %q and total %d", page, total)
+					return
+				}
+			}
+		})
+	}
+	defer wg.Wait()
+	for range 500 {
+		if err := db.Set("a", ""); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := db.Delete("a"); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
 	}
 }

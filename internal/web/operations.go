@@ -108,7 +108,8 @@ func (s *session) dispatch(op string, fields map[string]json.RawMessage) (any, e
 		if err != nil {
 			return nil, err
 		}
-		return listKeys(db.Keys(), req.Search, req.Start, req.End, req.Offset, limit)
+		keys, total := db.KeyPage(req.Start, req.End, req.Search, req.Offset, limit)
+		return listKeys(keys, total)
 	case "kv/get":
 		var req struct {
 			Key string `json:"key"`
@@ -317,28 +318,16 @@ func checkText(value string) error {
 	return nil
 }
 
-func listKeys(all []string, search, start, end string, offset, limit int) (any, error) {
-	total := 0
-	keys := make([]string, 0, limit)
+func listKeys(keys []string, total int) (any, error) {
 	remaining := maxResponse
-	for _, key := range all {
-		if end != "" && key > end {
-			break
+	for _, key := range keys {
+		remaining -= len(key)
+		if remaining < 0 {
+			return nil, resultTooLarge()
 		}
-		if key < start || !strings.Contains(key, search) {
-			continue
+		if err := checkText(key); err != nil {
+			return nil, err
 		}
-		if total >= offset && len(keys) < limit {
-			remaining -= len(key)
-			if remaining < 0 {
-				return nil, resultTooLarge()
-			}
-			if err := checkText(key); err != nil {
-				return nil, err
-			}
-			keys = append(keys, key)
-		}
-		total++
 	}
 	return map[string]any{"keys": keys, "total": total}, nil
 }

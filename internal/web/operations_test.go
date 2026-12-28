@@ -197,3 +197,43 @@ func TestWebRejectedParameters(t *testing.T) {
 	}
 	s.call(t, id, "kv/list", "{}", 422)
 }
+
+func TestKeyPages(t *testing.T) {
+	s := startSite(t, ":memory:", time.Minute)
+	id := s.session(t)
+	s.wantData(t, id, "kv/list", "{}", `{"keys":[],"total":0}`)
+	for _, key := range []string{"本3", "A", "本1", "本2", "a", "本4", "\xff"} {
+		if err := s.db.Set(key, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An unrepresentable key counts toward the total, but only fails its own page.
+	s.wantData(t, id, "kv/list", `{"limit":2}`, `{"keys":["A","a"],"total":7}`)
+	s.call(t, id, "kv/list", `{"offset":6}`, 422)
+	s.wantData(t, id, "kv/list", `{"offset":7}`, `{"keys":[],"total":7}`)
+	s.wantData(t, id, "kv/list", `{"end":"本1"}`, `{"keys":["A","a","本1"],"total":3}`)
+	s.wantData(t, id, "kv/list", `{"start":"本3","limit":2}`, `{"keys":["本3","本4"],"total":3}`)
+	s.wantData(t, id, "kv/list", `{"search":"本","start":"a","end":"本3","offset":1,"limit":1}`, `{"keys":["本2"],"total":3}`)
+	s.wantData(t, id, "kv/list", `{"search":"x"}`, `{"keys":[],"total":0}`)
+	s.call(t, id, "kv/list", `{"offset":-1}`, 400)
+	s.call(t, id, "kv/list", `{"limit":101}`, 400)
+}
+
+func TestKeyPageSizeLimits(t *testing.T) {
+	s := startSite(t, ":memory:", time.Minute)
+	id := s.session(t)
+	for _, key := range []string{"a", strings.Repeat("<", 1<<20), strings.Repeat("z", 3<<20)} {
+		if err := s.db.Set(key, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The single key exceeds the limit only after JSON escaping. All
+	// three keys together exceed it even before escaping.
+	for _, limit := range []string{"1", "3"} {
+		v := s.call(t, id, "kv/list", `{"limit":`+limit+`}`, 422)
+		if v.Error.Code != "too_large" {
+			t.Fatal(v.Error)
+		}
+	}
+	s.wantData(t, id, "kv/list", `{"offset":1,"limit":1}`, `{"keys":["a"],"total":3}`)
+}

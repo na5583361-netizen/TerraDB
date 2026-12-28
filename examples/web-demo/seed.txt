@@ -1,0 +1,205 @@
+CREATE TABLE inventory (id INT PRIMARY KEY, item TEXT NOT NULL, area TEXT NOT NULL, stock INT NOT NULL, active BOOL NOT NULL);
+CREATE TABLE readings (id INT PRIMARY KEY, site TEXT NOT NULL, measured_at TEXT NOT NULL, temp_c INT, humidity INT);
+CREATE TABLE notes (id INT PRIMARY KEY, label TEXT NOT NULL, body TEXT, number INT);
+BEGIN;
+INSERT INTO inventory VALUES (1, '方眼ノート', '文具', 8, TRUE);
+INSERT INTO inventory VALUES (2, '水性ペン', '文具', 12, TRUE);
+INSERT INTO inventory VALUES (3, '定規', '文具', 3, TRUE);
+INSERT INTO inventory VALUES (4, '消しゴム', '文具', 0, TRUE);
+INSERT INTO inventory VALUES (5, '色鉛筆', '文具', 7, TRUE);
+INSERT INTO inventory VALUES (6, 'スケッチブック', '文具', 4, TRUE);
+INSERT INTO inventory VALUES (7, 'ふせん', '文具', 29, TRUE);
+INSERT INTO inventory VALUES (8, 'はさみ', '工作', 5, TRUE);
+INSERT INTO inventory VALUES (9, '紙テープ', '工作', 9, TRUE);
+INSERT INTO inventory VALUES (10, '折り紙', '工作', 20, TRUE);
+INSERT INTO inventory VALUES (11, 'のり', '工作', 0, FALSE);
+INSERT INTO inventory VALUES (12, '色画用紙', '工作', 32, TRUE);
+INSERT INTO inventory VALUES (13, '竹ひご', '工作', 11, TRUE);
+INSERT INTO inventory VALUES (14, '毛糸', '工作', 15, TRUE);
+INSERT INTO inventory VALUES (15, '虫めがね', '観察', 6, TRUE);
+INSERT INTO inventory VALUES (16, '温度計', '観察', 8, TRUE);
+INSERT INTO inventory VALUES (17, '湿度計', '観察', 0, TRUE);
+INSERT INTO inventory VALUES (18, '方位磁針', '観察', 3, TRUE);
+INSERT INTO inventory VALUES (19, '双眼鏡', '観察', 1, TRUE);
+INSERT INTO inventory VALUES (20, 'ルーペ', '観察', 10, TRUE);
+INSERT INTO inventory VALUES (21, '標本箱', '観察', 2, TRUE);
+INSERT INTO inventory VALUES (22, 'じょうろ', '園芸', 4, TRUE);
+INSERT INTO inventory VALUES (23, '植木鉢', '園芸', 11, TRUE);
+INSERT INTO inventory VALUES (24, '培養土', '園芸', 0, FALSE);
+INSERT INTO inventory VALUES (25, 'シャベル', '園芸', 8, TRUE);
+INSERT INTO inventory VALUES (26, '種まきトレー', '園芸', 9, TRUE);
+INSERT INTO inventory VALUES (27, 'ひまわりの種', '園芸', 18, TRUE);
+INSERT INTO inventory VALUES (28, 'あさがおの種', '園芸', 7, TRUE);
+INSERT INTO readings VALUES (1, '校庭', '2026-04-01 00:00', 11, 65);
+INSERT INTO readings VALUES (2, '温室', '2026-04-01 00:00', 20, 83);
+INSERT INTO readings VALUES (3, '理科室', '2026-04-01 00:00', 18, 55);
+INSERT INTO readings VALUES (4, '校庭', '2026-04-01 01:00', 11, 66);
+INSERT INTO readings VALUES (5, '温室', '2026-04-01 01:00', 20, 84);
+INSERT INTO readings VALUES (6, '理科室', '2026-04-01 01:00', 18, 56);
+INSERT INTO readings VALUES (7, '校庭', '2026-04-01 02:00', 11, 67);
+INSERT INTO readings VALUES (8, '温室', '2026-04-01 02:00', 20, 85);
+INSERT INTO readings VALUES (9, '理科室', '2026-04-01 02:00', 18, 57);
+INSERT INTO readings VALUES (10, '校庭', '2026-04-01 03:00', 11, 65);
+INSERT INTO readings VALUES (11, '温室', '2026-04-01 03:00', 20, 83);
+INSERT INTO readings VALUES (12, '理科室', '2026-04-01 03:00', 18, 55);
+INSERT INTO readings VALUES (13, '校庭', '2026-04-01 04:00', NULL, NULL);
+INSERT INTO readings VALUES (14, '温室', '2026-04-01 04:00', 20, 84);
+INSERT INTO readings VALUES (15, '理科室', '2026-04-01 04:00', 18, 56);
+INSERT INTO readings VALUES (16, '校庭', '2026-04-01 05:00', 11, 67);
+INSERT INTO readings VALUES (17, '温室', '2026-04-01 05:00', 20, 85);
+INSERT INTO readings VALUES (18, '理科室', '2026-04-01 05:00', 18, 57);
+INSERT INTO readings VALUES (19, '校庭', '2026-04-01 06:00', 13, 63);
+INSERT INTO readings VALUES (20, '温室', '2026-04-01 06:00', 22, 81);
+INSERT INTO readings VALUES (21, '理科室', '2026-04-01 06:00', 19, 53);
+INSERT INTO readings VALUES (22, '校庭', '2026-04-01 07:00', 15, 62);
+INSERT INTO readings VALUES (23, '温室', '2026-04-01 07:00', 24, 80);
+INSERT INTO readings VALUES (24, '理科室', '2026-04-01 07:00', 20, 52);
+INSERT INTO readings VALUES (25, '校庭', '2026-04-01 08:00', 17, 61);
+INSERT INTO readings VALUES (26, '温室', '2026-04-01 08:00', 26, 79);
+INSERT INTO readings VALUES (27, '理科室', '2026-04-01 08:00', 21, 51);
+INSERT INTO readings VALUES (28, '校庭', '2026-04-01 09:00', 19, 57);
+INSERT INTO readings VALUES (29, '温室', '2026-04-01 09:00', 28, 75);
+INSERT INTO readings VALUES (30, '理科室', '2026-04-01 09:00', 22, 47);
+INSERT INTO readings VALUES (31, '校庭', '2026-04-01 10:00', 21, 56);
+INSERT INTO readings VALUES (32, '温室', '2026-04-01 10:00', 30, 74);
+INSERT INTO readings VALUES (33, '理科室', '2026-04-01 10:00', 23, 46);
+INSERT INTO readings VALUES (34, '校庭', '2026-04-01 11:00', 23, 55);
+INSERT INTO readings VALUES (35, '温室', '2026-04-01 11:00', 32, 73);
+INSERT INTO readings VALUES (36, '理科室', '2026-04-01 11:00', 24, 45);
+INSERT INTO readings VALUES (37, '校庭', '2026-04-01 12:00', 25, 51);
+INSERT INTO readings VALUES (38, '温室', '2026-04-01 12:00', 34, 69);
+INSERT INTO readings VALUES (39, '理科室', '2026-04-01 12:00', 25, 41);
+INSERT INTO readings VALUES (40, '校庭', '2026-04-01 13:00', 27, 50);
+INSERT INTO readings VALUES (41, '温室', '2026-04-01 13:00', 36, 68);
+INSERT INTO readings VALUES (42, '理科室', '2026-04-01 13:00', 26, 40);
+INSERT INTO readings VALUES (43, '校庭', '2026-04-01 14:00', 29, 49);
+INSERT INTO readings VALUES (44, '温室', '2026-04-01 14:00', 38, 67);
+INSERT INTO readings VALUES (45, '理科室', '2026-04-01 14:00', 27, 39);
+INSERT INTO readings VALUES (46, '校庭', '2026-04-01 15:00', 27, 49);
+INSERT INTO readings VALUES (47, '温室', '2026-04-01 15:00', 36, 67);
+INSERT INTO readings VALUES (48, '理科室', '2026-04-01 15:00', 26, 39);
+INSERT INTO readings VALUES (49, '校庭', '2026-04-01 16:00', 25, 52);
+INSERT INTO readings VALUES (50, '温室', '2026-04-01 16:00', 34, 70);
+INSERT INTO readings VALUES (51, '理科室', '2026-04-01 16:00', 25, 42);
+INSERT INTO readings VALUES (52, '校庭', '2026-04-01 17:00', 23, 55);
+INSERT INTO readings VALUES (53, '温室', '2026-04-01 17:00', 32, 73);
+INSERT INTO readings VALUES (54, '理科室', '2026-04-01 17:00', 24, 45);
+INSERT INTO readings VALUES (55, '校庭', '2026-04-01 18:00', NULL, NULL);
+INSERT INTO readings VALUES (56, '温室', '2026-04-01 18:00', 30, 73);
+INSERT INTO readings VALUES (57, '理科室', '2026-04-01 18:00', 23, 45);
+INSERT INTO readings VALUES (58, '校庭', '2026-04-01 19:00', 19, 58);
+INSERT INTO readings VALUES (59, '温室', '2026-04-01 19:00', 28, 76);
+INSERT INTO readings VALUES (60, '理科室', '2026-04-01 19:00', 22, 48);
+INSERT INTO readings VALUES (61, '校庭', '2026-04-01 20:00', 17, 61);
+INSERT INTO readings VALUES (62, '温室', '2026-04-01 20:00', 26, 79);
+INSERT INTO readings VALUES (63, '理科室', '2026-04-01 20:00', 21, 51);
+INSERT INTO readings VALUES (64, '校庭', '2026-04-01 21:00', 15, 61);
+INSERT INTO readings VALUES (65, '温室', '2026-04-01 21:00', 24, 79);
+INSERT INTO readings VALUES (66, '理科室', '2026-04-01 21:00', 20, 51);
+INSERT INTO readings VALUES (67, '校庭', '2026-04-01 22:00', 13, 64);
+INSERT INTO readings VALUES (68, '温室', '2026-04-01 22:00', 22, 82);
+INSERT INTO readings VALUES (69, '理科室', '2026-04-01 22:00', 19, 54);
+INSERT INTO readings VALUES (70, '校庭', '2026-04-01 23:00', 11, 67);
+INSERT INTO readings VALUES (71, '温室', '2026-04-01 23:00', 20, 85);
+INSERT INTO readings VALUES (72, '理科室', '2026-04-01 23:00', 18, 57);
+INSERT INTO readings VALUES (73, '校庭', '2026-04-02 00:00', 11, 65);
+INSERT INTO readings VALUES (74, '温室', '2026-04-02 00:00', 20, 83);
+INSERT INTO readings VALUES (75, '理科室', '2026-04-02 00:00', 18, 55);
+INSERT INTO readings VALUES (76, '校庭', '2026-04-02 01:00', 11, 66);
+INSERT INTO readings VALUES (77, '温室', '2026-04-02 01:00', 20, 84);
+INSERT INTO readings VALUES (78, '理科室', '2026-04-02 01:00', 18, 56);
+INSERT INTO readings VALUES (79, '校庭', '2026-04-02 02:00', 11, 67);
+INSERT INTO readings VALUES (80, '温室', '2026-04-02 02:00', 20, 85);
+INSERT INTO readings VALUES (81, '理科室', '2026-04-02 02:00', 18, 57);
+INSERT INTO readings VALUES (82, '校庭', '2026-04-02 03:00', 11, 65);
+INSERT INTO readings VALUES (83, '温室', '2026-04-02 03:00', 20, 83);
+INSERT INTO readings VALUES (84, '理科室', '2026-04-02 03:00', 18, 55);
+INSERT INTO readings VALUES (85, '校庭', '2026-04-02 04:00', 11, 66);
+INSERT INTO readings VALUES (86, '温室', '2026-04-02 04:00', 20, 84);
+INSERT INTO readings VALUES (87, '理科室', '2026-04-02 04:00', 18, 56);
+INSERT INTO readings VALUES (88, '校庭', '2026-04-02 05:00', 11, 67);
+INSERT INTO readings VALUES (89, '温室', '2026-04-02 05:00', 20, 85);
+INSERT INTO readings VALUES (90, '理科室', '2026-04-02 05:00', 18, 57);
+INSERT INTO readings VALUES (91, '校庭', '2026-04-02 06:00', 13, 63);
+INSERT INTO readings VALUES (92, '温室', '2026-04-02 06:00', 22, 81);
+INSERT INTO readings VALUES (93, '理科室', '2026-04-02 06:00', 19, 53);
+INSERT INTO readings VALUES (94, '校庭', '2026-04-02 07:00', 15, 62);
+INSERT INTO readings VALUES (95, '温室', '2026-04-02 07:00', 24, 80);
+INSERT INTO readings VALUES (96, '理科室', '2026-04-02 07:00', 20, 52);
+INSERT INTO readings VALUES (97, '校庭', '2026-04-02 08:00', NULL, NULL);
+INSERT INTO readings VALUES (98, '温室', '2026-04-02 08:00', 26, 79);
+INSERT INTO readings VALUES (99, '理科室', '2026-04-02 08:00', 21, 51);
+INSERT INTO readings VALUES (100, '校庭', '2026-04-02 09:00', 19, 57);
+INSERT INTO readings VALUES (101, '温室', '2026-04-02 09:00', 28, 75);
+INSERT INTO readings VALUES (102, '理科室', '2026-04-02 09:00', 22, 47);
+INSERT INTO readings VALUES (103, '校庭', '2026-04-02 10:00', 21, 56);
+INSERT INTO readings VALUES (104, '温室', '2026-04-02 10:00', 30, 74);
+INSERT INTO readings VALUES (105, '理科室', '2026-04-02 10:00', 23, 46);
+INSERT INTO notes VALUES (1, '未入力', NULL, NULL);
+INSERT INTO notes VALUES (2, '空文字', '', 0);
+INSERT INTO notes VALUES (3, '英字4文字', 'NULL', -1);
+INSERT INTO notes VALUES (4, 'タグと記号', '<b>標本</b> & 観察', 42);
+INSERT INTO notes VALUES (5, '整数の上限', '星空 🌙', 9223372036854775807);
+INSERT INTO notes VALUES (6, '整数の下限', 'Terra''s garden', -9223372036854775808);
+COMMIT;
+SET shelf:001 方眼ノート
+SET shelf:002 水性ペン
+SET shelf:003 定規
+SET shelf:004 消しゴム
+SET shelf:005 色鉛筆
+SET shelf:006 スケッチブック
+SET shelf:007 ふせん
+SET shelf:008 はさみ
+SET shelf:009 紙テープ
+SET shelf:010 折り紙
+SET shelf:011 のり
+SET shelf:012 色画用紙
+SET shelf:013 竹ひご
+SET shelf:014 毛糸
+SET shelf:015 虫めがね
+SET shelf:016 温度計
+SET shelf:017 湿度計
+SET shelf:018 方位磁針
+SET shelf:019 双眼鏡
+SET shelf:020 ルーペ
+SET shelf:021 標本箱
+SET shelf:022 じょうろ
+SET shelf:023 植木鉢
+SET shelf:024 培養土
+SET shelf:025 シャベル
+SET shelf:026 種まきトレー
+SET shelf:027 ひまわりの種
+SET shelf:028 あさがおの種
+SET sensor:001 校庭 測定器 01
+SET sensor:002 温室 測定器 02
+SET sensor:003 理科室 測定器 03
+SET sensor:004 校庭 測定器 04
+SET sensor:005 温室 測定器 05
+SET sensor:006 理科室 測定器 06
+SET sensor:007 校庭 測定器 07
+SET sensor:008 温室 測定器 08
+SET sensor:009 理科室 測定器 09
+SET sensor:010 校庭 測定器 10
+SET sensor:011 温室 測定器 11
+SET sensor:012 理科室 測定器 12
+SET sensor:013 校庭 測定器 13
+SET sensor:014 温室 測定器 14
+SET sensor:015 理科室 測定器 15
+SET sensor:016 校庭 測定器 16
+SET sensor:017 温室 測定器 17
+SET sensor:018 理科室 測定器 18
+SET sensor:019 校庭 測定器 19
+SET sensor:020 温室 測定器 20
+SET sensor:021 理科室 測定器 21
+SET sensor:022 校庭 測定器 22
+SET school:name みどり学習室
+SET school:hours 09:00 - 16:00
+SET school:notice 開室準備中
+SET school:notice 観察会は土曜日です
+SET school:hours 09:00 - 17:00
+SET school:draft 下書き
+DELETE school:draft
+TABLES
+COUNT
+STATS
+EXIT

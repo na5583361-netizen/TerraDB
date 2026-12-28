@@ -130,9 +130,34 @@ func (t *Tree[V]) Keys() []string {
 	return keys
 }
 
+// KeyPage returns up to limit sorted keys after skipping offset keys.
+// Skip whole leaves by length. Copy into a separate slice so future tree
+// mutations and caller writes cannot affect each other.
+func (t *Tree[V]) KeyPage(offset, limit int) []string {
+	if offset < 0 || offset >= t.count || limit <= 0 {
+		return []string{}
+	}
+	keys := make([]string, min(limit, t.count-offset))
+	copied := 0
+	for n := t.findLeaf(""); copied < len(keys); n = n.next {
+		if offset >= len(n.keys) {
+			offset -= len(n.keys)
+			continue
+		}
+		copied += copy(keys[copied:], n.keys[offset:])
+		offset = 0
+	}
+	return keys
+}
+
+// From visits pairs in ascending order starting at the first key >= start.
+func (t *Tree[V]) From(start string) iter.Seq2[string, V] {
+	return t.scan(start, nil)
+}
+
 // All visits every pair in ascending order, including keys with arbitrary bytes.
 func (t *Tree[V]) All() iter.Seq2[string, V] {
-	return t.scan("", nil)
+	return t.From("")
 }
 
 // Range visits pairs in [start, end] in ascending order. Reversed bounds are empty.

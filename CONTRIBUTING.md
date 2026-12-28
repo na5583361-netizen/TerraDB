@@ -1,6 +1,6 @@
 # TerraDB 開発ガイド
 
-新しいチャットで作業を引き継ぐときは、`git status --short --branch` と `git log -1 --oneline` で現在地を確かめます。[開発規約](AGENTS.md)と [Phase 11 の引き継ぎ](docs/phase-11-handoff.md)を読み、手元のブランチに対象の実装が含まれているか確認してください。
+新しいチャットで作業を引き継ぐときは、`git status --short --branch` と `git log -1 --oneline` で現在地を確かめます。[開発規約](AGENTS.md)と [Phase 12 の引き継ぎ](docs/phase-12-handoff.md)を読み、手元のブランチに対象の実装が含まれているか確認してください。
 
 ## 開発を始める
 
@@ -11,7 +11,7 @@ go version
 go run ./cmd/terradb -db :memory:
 ```
 
-`TerraDB v0.11.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`RANGE message message`、`EXIT` を順に入力します。`OK`、`Hello TerraDB`、`message Hello TerraDB` が返り、終了することを確認します。`-db :memory:` では終了時にデータが消え、`COMPACT` は使えません。
+`TerraDB v0.12.0` と表示されたら、`SET message Hello TerraDB`、`GET message`、`RANGE message message`、`EXIT` を順に入力します。`OK`、`Hello TerraDB`、`message Hello TerraDB` が返り、終了することを確認します。`-db :memory:` では終了時にデータが消え、`COMPACT` は使えません。
 
 SQL 解析は `LEX SELECT * FROM t;` と `PARSE SELECT * FROM t;` で試せます。表の登録は不要です。[SQL 文法](docs/sql-grammar.md)と [Phase 6 の学習資料](docs/learning/phase-06.md)でエラーの読み方と AST を確認してください。字句解析は `go test -fuzz=FuzzLexer -fuzztime=30s ./internal/sql`、構文解析は `go test -fuzz=FuzzParse -fuzztime=30s ./internal/sql` で追加の入力を生成できます。
 
@@ -31,6 +31,12 @@ WAL の検証には `go test -count=1 -v ./internal/storage -run WAL` を使い�
 
 ファイルを使う検証では、ハードリンクが使えるローカルディレクトリに未使用のパスを用意します。[Phase 3 の実験](docs/learning/phase-03.md)に従い、`COMPACT` の前後で `STATS` と全キーの値を確認し、同じパスを再度開いて削除済みキーが復活しないことを確かめます。Go テストでは `t.TempDir()` を使います。
 
+## 性能と公開候補を確認する
+
+[Phase 12 の実習](docs/learning/phase-12.md)に沿い、`go test -run '^$' -bench '^BenchmarkKeyList$' -benchmem -count=5 ./internal/web` でページ取得を測ります。比較には[同じ条件とベンチマークを使う手順](docs/performance.md)を使ってください。結果の値・順序・件数を先に確認し、Race Detector やプロファイルを有効にした時間は分けます。共有 CI に絶対時間のしきい値は設けません。
+
+`go test -count=1 -run TestStandaloneRestore ./cmd/terradb` は一時ディレクトリへ単体バイナリをビルドし、埋め込み Web ファイル、WAL を含む複製からの復旧、更新と再起動を確認します。[公開前チェックリスト](docs/release-checklist.md)に OS ごとの操作とバックアップの手順があります。
+
 ## 変更を準備する
 
 1. [ロードマップ](docs/roadmap.md)で対象 Phase の到達目標を確認し、[設計書](docs/architecture.md)と既存のテストを読みます。
@@ -45,6 +51,7 @@ gofmt -l .
 go vet ./...
 go test ./...
 go test -count=1 ./...
+go test -count=1 -json ./...
 go test -race -count=1 ./...
 go test -cover ./...
 go build ./...

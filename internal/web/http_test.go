@@ -47,7 +47,7 @@ func startSite(t *testing.T, path string, ttl time.Duration) *site {
 			t.Fatal(err)
 		}
 	}
-	config := web.Config{Version: "TerraDB v0.11.0", Name: filepath.Base(path), Timeout: webWait, TTL: ttl}
+	config := web.Config{Version: "TerraDB v0.12.0", Name: filepath.Base(path), Timeout: webWait, TTL: ttl}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 
@@ -151,7 +151,7 @@ func (s *site) call(t *testing.T, token, op, body string, want int) reply {
 func (s *site) session(t *testing.T) string {
 	t.Helper()
 	v := s.call(t, "", "session", "{}", 200)
-	if len(v.Data.Token) < 26 || v.Data.Version != "TerraDB v0.11.0" || v.Transaction.Active || v.Transaction.Dirty || v.Transaction.ExpiresAt.IsZero() {
+	if len(v.Data.Token) < 26 || v.Data.Version != "TerraDB v0.12.0" || v.Transaction.Active || v.Transaction.Dirty || v.Transaction.ExpiresAt.IsZero() {
 		t.Fatal("invalid new session")
 	}
 	return v.Data.Token
@@ -208,7 +208,7 @@ func TestWebStaticFiles(t *testing.T) {
 		}
 		if path == "/" {
 			csp := h.Get("Content-Security-Policy")
-			if !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "unsafe-inline") || !strings.Contains(body, "TerraDB v0.11.0") {
+			if !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "unsafe-inline") || !strings.Contains(body, "TerraDB v0.12.0") {
 				t.Fatalf("unexpected index or policy: %q", csp)
 			}
 			r.Method = "POST"
@@ -530,7 +530,7 @@ func TestWebTimeoutAndShutdown(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		done := make(chan error, 1)
-		cfg := web.Config{Version: "TerraDB v0.11.0", Name: ":memory:", TTL: time.Minute, Timeout: time.Minute}
+		cfg := web.Config{Version: "TerraDB v0.12.0", Name: ":memory:", TTL: time.Minute, Timeout: time.Minute}
 		go func() { done <- web.Serve(ctx, ln, db, cfg) }()
 		partial := func() net.Conn {
 			client, server := net.Pipe()

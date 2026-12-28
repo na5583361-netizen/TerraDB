@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Phase 12 — Performance and release preparation (v0.12.0)
+
+- The web console now reads a page of keys and the exact matching count under one read lock. Unfiltered pages use the B+ tree count and skip whole leaves. Filters still scan the requested range. CLI `KEYS`, TCP v1, Web API fields and on-disk formats are unchanged.
+- Added [benchmarks and measurements](docs/performance.md) covering key pages, response encoding, table pages, SQL and index lookups. See the [Japanese walkthrough](docs/learning/phase-12.md).
+- Added a standalone binary test for embedded Web assets and recovery from a backup with a committed WAL. See the [release checklist](docs/release-checklist.md) and [verification notes](docs/phase-12-handoff.md).
+
 ### Phase 11 — Web administration (v0.11.0)
 
 - Added a loopback-only `-web` server with an embedded Japanese dashboard, paged table browser, SQL editor, key-value editor and storage controls. Use `-server -web` to share a single database with TCP clients.

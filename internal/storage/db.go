@@ -357,6 +357,44 @@ func (db *DB) Keys() []string {
 	return db.offsets.Keys()
 }
 
+// KeyPage returns a page and the matching count under one read lock.
+// Bounds are inclusive, with an empty string for either open end. No values
+// are read. Negative arguments give nil, valid empty pages give []string{}.
+func (db *DB) KeyPage(start, end, search string, offset, limit int) ([]string, int) {
+	if offset < 0 || limit < 0 {
+		return nil, 0
+	}
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+	if db.file == nil {
+		return keyPage(&db.memory, start, end, search, offset, limit)
+	}
+	return keyPage(&db.offsets, start, end, search, offset, limit)
+}
+
+func keyPage[V any](tree *bptree.Tree[V], start, end, search string, offset, limit int) ([]string, int) {
+	if start == "" && end == "" && search == "" {
+		return tree.KeyPage(offset, limit), tree.Count()
+	}
+
+	// A full page does not tell us how many matches follow it.
+	keys := make([]string, 0, min(limit, tree.Count()))
+	total := 0
+	for key := range tree.From(start) {
+		if end != "" && key > end {
+			break
+		}
+		if search != "" && !strings.Contains(key, search) {
+			continue
+		}
+		if total >= offset && len(keys) < limit {
+			keys = append(keys, key)
+		}
+		total++
+	}
+	return keys, total
+}
+
 func (db *DB) Count() int {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
