@@ -20,7 +20,7 @@ import (
 	"github.com/na5583361-netizen/TerraDB/internal/web"
 )
 
-const version = "TerraDB v0.11.0"
+const version = "TerraDB v0.12.0"
 
 func validAddress(addr string, client bool) bool {
 	ap, err := netip.ParseAddrPort(addr)
