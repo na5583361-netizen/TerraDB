@@ -218,3 +218,22 @@ func TestKeyPages(t *testing.T) {
 	s.call(t, id, "kv/list", `{"offset":-1}`, 400)
 	s.call(t, id, "kv/list", `{"limit":101}`, 400)
 }
+
+func TestKeyPageSizeLimits(t *testing.T) {
+	s := startSite(t, ":memory:", time.Minute)
+	id := s.session(t)
+	for _, key := range []string{"a", strings.Repeat("<", 1<<20), strings.Repeat("z", 3<<20)} {
+		if err := s.db.Set(key, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The single key exceeds the limit only after JSON escaping. All
+	// three keys together exceed it even before escaping.
+	for _, limit := range []string{"1", "3"} {
+		v := s.call(t, id, "kv/list", `{"limit":`+limit+`}`, 422)
+		if v.Error.Code != "too_large" {
+			t.Fatal(v.Error)
+		}
+	}
+	s.wantData(t, id, "kv/list", `{"offset":1,"limit":1}`, `{"keys":["a"],"total":3}`)
+}

@@ -253,3 +253,31 @@ func TestRandomOperations(t *testing.T) {
 		checkTree(t, &tree, want)
 	}
 }
+
+func TestKeyPage(t *testing.T) {
+	var tree Tree[int]
+	if page := tree.KeyPage(0, 25); page == nil || len(page) != 0 {
+		t.Fatalf("empty tree: %#v", page)
+	}
+	for _, i := range rand.New(rand.NewPCG(12, 3)).Perm(1500) {
+		tree.Set(sensor(i), i)
+	}
+	for i := 0; i < 1500; i += 3 {
+		tree.Delete(sensor(i))
+	}
+	want := tree.Keys()
+	for offset := 0; offset <= len(want); offset++ {
+		for _, limit := range []int{0, 1, 25, 100} {
+			got := tree.KeyPage(offset, limit)
+			if got == nil || !slices.Equal(got, want[offset:min(offset+limit, len(want))]) {
+				t.Fatalf("offset %d limit %d: %q", offset, limit, got)
+			}
+		}
+	}
+	page := tree.KeyPage(0, 2)
+	page[0] = "edited"
+	tree.Delete(want[0])
+	if page[1] != want[1] || !slices.Equal(tree.Keys(), want[1:]) {
+		t.Fatal("tree and page share mutable storage")
+	}
+}
