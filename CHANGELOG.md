@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Phase 10 — TCP server and client (v0.10.0)
+
+- Added loopback-only `-server` and `-client` modes, a single-command `-exec` option and a [versioned TCP protocol](docs/tcp-protocol.md) for multiline SQL and key-value commands. The default mode remains the local CLI.
+- Share one DB across sessions with concurrent reads and one writer. Discard unfinished work on disconnect, timeout or shutdown. Bound connections and message sizes. Never automatically retry a command after losing its reply.
+- Kept Phase 9 WAL recovery and all disk formats. Added process, isolation, transport and failure tests. See the [operating guide](docs/tcp-guide.md), [Japanese lesson](docs/learning/phase-10.md) and [verification notes](docs/phase-10-handoff.md).
+
 ### Phase 9 — WAL recovery (v0.9.0)
 
 - Publish one synced physical redo image per persistent SQL row transaction. Verify and retire it after each checkpoint. Reopen under the path lock to recover interrupted commits.

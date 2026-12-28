@@ -2,6 +2,7 @@
 
 設計の本文は [docs/architecture.md](docs/architecture.md) です。変更理由と構成図は本文で管理します。
 
+- [TCP とセッション](docs/architecture.md#tcp-とセッション)・[通信仕様](docs/tcp-protocol.md)・[操作手順](docs/tcp-guide.md)
 - [先行書き込みと復旧](docs/architecture.md#wal)・[バイナリ形式](docs/wal-format.md)
 - [データの流れと役割分担](docs/architecture.md#処理の分担)
 - [トランザクション管理](docs/architecture.md#トランザクション管理)・[ACID の保証範囲](docs/architecture.md#acid-の保証範囲)・[在庫移動の実習](docs/learning/phase-08.md)

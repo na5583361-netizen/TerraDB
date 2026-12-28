@@ -56,7 +56,12 @@ func cutWord(s string) (word, rest string) {
 	return s[:i], strings.TrimLeftFunc(s[i:], unicode.IsSpace)
 }
 
-// Command errors are replies, so the next line can still be processed.
+// Keep command errors separate from fatal storage or output failures.
+// A successful GET can also return text starting with "ERR ".
+type rejection string
+
+func (r rejection) Error() string { return "ERR " + string(r) }
+
 func execute(session *executor.Session, line string, out io.Writer) (exit bool, err error) {
 	db := session.DB()
 	reply := func(text string) (bool, error) {
@@ -65,7 +70,7 @@ func execute(session *executor.Session, line string, out io.Writer) (exit bool, 
 	}
 	dbReply := func(text string, err error) (bool, error) {
 		if errors.Is(err, schema.ErrInvalid) || errors.Is(err, storage.ErrTransaction) {
-			return reply("ERR " + err.Error())
+			return false, rejection(err.Error())
 		}
 		if err != nil {
 			return false, err
@@ -78,16 +83,16 @@ func execute(session *executor.Session, line string, out io.Writer) (exit bool, 
 	switch command {
 	case "SET":
 		if value == "" {
-			return reply("ERR usage: SET key value")
+			return false, rejection("usage: SET key value")
 		}
 		err := db.Set(key, value)
 		if errors.Is(err, storage.ErrInvalidRecord) {
-			return reply("ERR " + err.Error())
+			return false, rejection(err.Error())
 		}
 		return dbReply("OK", err)
 	case "GET":
 		if key == "" || value != "" {
-			return reply("ERR usage: GET key")
+			return false, rejection("usage: GET key")
 		}
 		v, ok, err := db.Get(key)
 		if err != nil {
@@ -103,7 +108,7 @@ func execute(session *executor.Session, line string, out io.Writer) (exit bool, 
 			return false, executeSQL(session, line, out)
 		}
 		if key == "" || value != "" {
-			return reply("ERR usage: DELETE key")
+			return false, rejection("usage: DELETE key")
 		}
 		deleted, err := db.Delete(key)
 		if !deleted {
@@ -112,22 +117,27 @@ func execute(session *executor.Session, line string, out io.Writer) (exit bool, 
 		return dbReply("OK", err)
 	case "EXISTS":
 		if key == "" || value != "" {
-			return reply("ERR usage: EXISTS key")
+			return false, rejection("usage: EXISTS key")
 		}
 		return reply(strconv.FormatBool(db.Exists(key)))
 	case "KEYS":
 		if args != "" {
-			return reply("ERR usage: KEYS")
+			return false, rejection("usage: KEYS")
 		}
 		keys := db.Keys()
 		if len(keys) == 0 {
 			return reply("(empty)")
 		}
-		return reply(strings.Join(keys, "\n"))
+		for _, k := range keys {
+			if _, err := fmt.Fprintln(out, k); err != nil {
+				return false, err
+			}
+		}
+		return false, nil
 	case "RANGE":
 		end, extra := cutWord(value)
 		if key == "" || end == "" || extra != "" {
-			return reply("ERR usage: RANGE start end")
+			return false, rejection("usage: RANGE start end")
 		}
 		// Stream results so even a wide range needs only one value at a time.
 		empty := true
@@ -145,12 +155,12 @@ func execute(session *executor.Session, line string, out io.Writer) (exit bool, 
 		return false, nil
 	case "COUNT":
 		if args != "" {
-			return reply("ERR usage: COUNT")
+			return false, rejection("usage: COUNT")
 		}
 		return reply(strconv.Itoa(db.Count()))
 	case "STATS":
 		if args != "" {
-			return reply("ERR usage: STATS")
+			return false, rejection("usage: STATS")
 		}
 		stats, err := db.Stats()
 		if err != nil {
@@ -159,25 +169,25 @@ func execute(session *executor.Session, line string, out io.Writer) (exit bool, 
 		return reply(formatStats(stats))
 	case "COMPACT":
 		if args != "" {
-			return reply("ERR usage: COMPACT")
+			return false, rejection("usage: COMPACT")
 		}
 		err := db.Compact()
 		if errors.Is(err, storage.ErrInMemory) {
-			return reply("ERR COMPACT requires a database file")
+			return false, rejection("COMPACT requires a database file")
 		}
 		return dbReply("OK", err)
 	case "DEFINE":
 		if key == "" || value == "" {
-			return reply("ERR usage: DEFINE table name:TYPE [name:TYPE ...]")
+			return false, rejection("usage: DEFINE table name:TYPE [name:TYPE ...]")
 		}
 		cols, err := parseColumns(value)
 		if err != nil {
-			return reply("ERR " + err.Error())
+			return false, rejection(err.Error())
 		}
 		return dbReply("OK", db.DefineTable(schema.Table{Name: key, Columns: cols}))
 	case "TABLES":
 		if args != "" {
-			return reply("ERR usage: TABLES")
+			return false, rejection("usage: TABLES")
 		}
 		names := db.Tables()
 		if len(names) == 0 {
@@ -186,7 +196,7 @@ func execute(session *executor.Session, line string, out io.Writer) (exit bool, 
 		return reply(strings.Join(names, "\n"))
 	case "DESCRIBE":
 		if key == "" || value != "" {
-			return reply("ERR usage: DESCRIBE table")
+			return false, rejection("usage: DESCRIBE table")
 		}
 		table, err := db.DescribeTable(key)
 		if err != nil {
@@ -204,11 +214,11 @@ func execute(session *executor.Session, line string, out io.Writer) (exit bool, 
 		return reply(strings.Join(lines, "\n"))
 	case "VALIDATE":
 		if key == "" || value == "" {
-			return reply("ERR usage: VALIDATE table value [value ...]")
+			return false, rejection("usage: VALIDATE table value [value ...]")
 		}
 		values, err := parseValues(value)
 		if err != nil {
-			return reply("ERR " + err.Error())
+			return false, rejection(err.Error())
 		}
 		return dbReply("OK", db.ValidateRow(key, values))
 	case "LEX", "PARSE":
@@ -219,12 +229,12 @@ func execute(session *executor.Session, line string, out io.Writer) (exit bool, 
 		return false, executeSQL(session, line, out)
 	case "HELP":
 		if args != "" {
-			return reply("ERR usage: HELP")
+			return false, rejection("usage: HELP")
 		}
 		return reply(help)
 	case "EXIT":
 		if args != "" {
-			return reply("ERR usage: EXIT")
+			return false, rejection("usage: EXIT")
 		}
 		return true, nil
 	default:
@@ -233,7 +243,7 @@ func execute(session *executor.Session, line string, out io.Writer) (exit bool, 
 		case "CREATE", "DROP", "INSERT", "SELECT", "UPDATE", "BEGIN", "COMMIT", "ROLLBACK":
 			return false, executeSQL(session, line, out)
 		}
-		return reply("ERR unknown command. Try HELP")
+		return false, rejection("unknown command. Try HELP")
 	}
 }
 

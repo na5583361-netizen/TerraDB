@@ -29,18 +29,15 @@ func firstSQLToken(input string) string {
 // Invalid input is recoverable, but storage errors must stop the session.
 func executeSQL(session *executor.Session, input string, out io.Writer) error {
 	if input == "" {
-		_, err := fmt.Fprintln(out, "ERR usage: SQL statement")
-		return err
+		return rejection("usage: SQL statement")
 	}
 	stmt, err := sql.Parse(input)
 	if err != nil {
-		_, writeErr := fmt.Fprintln(out, "ERR", err)
-		return writeErr
+		return rejection(err.Error())
 	}
 	result, err := session.Execute(stmt)
 	if errors.Is(err, schema.ErrInvalid) || errors.Is(err, executor.ErrInvalid) || errors.Is(err, storage.ErrTransaction) {
-		_, writeErr := fmt.Fprintln(out, "ERR", err)
-		return writeErr
+		return rejection(err.Error())
 	}
 	if err != nil {
 		return err
@@ -60,16 +57,14 @@ func executeSQL(session *executor.Session, input string, out io.Writer) error {
 // recoverable replies, while output errors stop the session.
 func inspectSQL(command, input string, out io.Writer) error {
 	if input == "" {
-		_, err := fmt.Fprintln(out, "ERR usage:", command, "sql")
-		return err
+		return rejection("usage: " + command + " sql")
 	}
 	if command == "LEX" {
 		return printTokens(input, out)
 	}
 	stmt, err := sql.Parse(input)
 	if err != nil {
-		_, writeErr := fmt.Fprintln(out, "ERR", err)
-		return writeErr
+		return rejection(err.Error())
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false) // Keep comparison operators readable.
@@ -89,12 +84,10 @@ func printTokens(input string, out io.Writer) error {
 	for {
 		tok, err := lexer.Next()
 		if err != nil {
-			_, writeErr := fmt.Fprintln(out, "ERR", err)
-			return writeErr
+			return rejection(err.Error())
 		}
 		if len(tokens) == maxLexTokens && tok.Kind != sql.EOF {
-			_, err := fmt.Fprintf(out, "ERR LEX exceeds %d tokens\n", maxLexTokens)
-			return err
+			return rejection(fmt.Sprintf("LEX exceeds %d tokens", maxLexTokens))
 		}
 		tokens = append(tokens, tok)
 		if tok.Kind == sql.EOF {

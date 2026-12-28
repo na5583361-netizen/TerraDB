@@ -2,31 +2,75 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/na5583361-netizen/TerraDB/internal/executor"
 	"github.com/na5583361-netizen/TerraDB/internal/storage"
 )
 
+const version = "TerraDB v0.10.0"
+
 func main() {
-	path := flag.String("db", "terradb.db", "database file or :memory: for a temporary session")
+	path := flag.String("db", "terradb.db", "database file or :memory: for a temporary database")
+	server := flag.Bool("server", false, "serve one shared DB over loopback TCP")
+	client := flag.Bool("client", false, "connect to a TerraDB TCP server")
+	addr := flag.String("addr", "127.0.0.1:7432", "loopback IP:port (server port 0 selects a free port)")
+	timeout := flag.Duration("timeout", 2*time.Minute, "server read/write or client dial/round-trip timeout")
+	command := flag.String("exec", "", "send one command including embedded newlines (client only)")
 	flag.Parse()
-	if flag.NArg() != 0 || *path == "" {
+	given := make(map[string]bool)
+	flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if flag.NArg() != 0 || *path == "" || (*server && *client) ||
+		(*client && given["db"]) || (!*client && given["exec"]) ||
+		(!*server && !*client && (given["addr"] || given["timeout"])) {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := start(*path, os.Stdin, os.Stdout); err != nil {
+	if *server || *client {
+		ap, err := netip.ParseAddrPort(*addr)
+		if err != nil || !ap.Addr().IsLoopback() || (*client && ap.Port() == 0) || *timeout <= 0 {
+			fmt.Fprintln(os.Stderr, "terradb: use a loopback IP:port and positive timeout (port 0 is server-only)")
+			os.Exit(2)
+		}
+	}
+
+	var err error
+	switch {
+	case *server:
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err = withDB(*path, func(db *storage.DB) error {
+			return listen(ctx, *addr, db, *timeout, os.Stdout)
+		})
+		stop()
+	case *client:
+		if !given["exec"] {
+			command = nil
+		}
+		err = connect(*addr, *timeout, command, os.Stdin, os.Stdout)
+	default:
+		err = start(*path, os.Stdin, os.Stdout)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "terradb:", err)
 		os.Exit(1)
 	}
 }
 
 func start(path string, in io.Reader, out io.Writer) error {
+	return withDB(path, func(db *storage.DB) error { return run(db, in, out) })
+}
+
+func withDB(path string, use func(*storage.DB) error) error {
 	db := new(storage.DB)
 	if path != ":memory:" {
 		var err error
@@ -35,7 +79,7 @@ func start(path string, in io.Reader, out io.Writer) error {
 			return err
 		}
 	}
-	err := run(db, in, out)
+	err := use(db)
 	return errors.Join(err, db.Close())
 }
 
@@ -74,31 +118,36 @@ func readCommand(reader *bufio.Reader) (string, error) {
 }
 
 func run(db *storage.DB, in io.Reader, out io.Writer) error {
-	if _, err := fmt.Fprintln(out, "TerraDB v0.9.0"); err != nil {
-		return err
-	}
-
 	session := executor.NewSession(db)
 	defer session.Close() // Discard an open transaction on EXIT, EOF or I/O failure.
+	return runCommands(in, out, false, func(line string) (bool, error) {
+		return execute(session, line, out)
+	})
+}
+
+func runCommands(in io.Reader, out io.Writer, stopOnError bool, send func(string) (bool, error)) error {
+	if _, err := fmt.Fprintln(out, version); err != nil {
+		return err
+	}
 	reader := commandReader{reader: bufio.NewReader(in)}
 	for {
 		line, err := reader.next()
 		if err == io.EOF {
 			return nil
 		}
-		if errors.Is(err, errLineTooLong) {
-			if _, err := fmt.Fprintln(out, "ERR", err); err != nil {
-				return err
+		var exit bool
+		switch err {
+		case errLineTooLong:
+			err = rejection(err.Error())
+		case nil:
+			if strings.TrimSpace(line) == "" {
+				continue
 			}
-			continue
+			exit, err = send(line)
 		}
-		if err != nil {
-			return err
+		if _, rejected := err.(rejection); rejected && !stopOnError {
+			_, err = fmt.Fprintln(out, err)
 		}
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		exit, err := execute(session, line, out)
 		if exit || err != nil {
 			return err
 		}
