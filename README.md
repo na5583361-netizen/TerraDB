@@ -10,6 +10,8 @@ TerraDB is a database built from scratch using the Go standard library. **Phase 
 
 ## Explore the database in a browser
 
+[Load sample data](examples/web-demo/README.md) to try paginated keys, inventory transactions, missing readings and compaction in a separate database. The guide is in Japanese.
+
 With Go 1.26.0 or later, run this from the repository root. The executable embeds the HTML, CSS and JavaScript. No Node.js, npm or CDN is required.
 
 ```sh
