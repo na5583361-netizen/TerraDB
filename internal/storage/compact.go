@@ -17,9 +17,24 @@ func (db *DB) Compact() error {
 	return db.compact(os.Rename)
 }
 
-func (db *DB) compact(replace func(string, string) error) (err error) {
+// CompactSizes returns the sizes for this operation, even if another client
+// starts a compaction immediately afterwards.
+func (db *DB) CompactSizes() (before, after int64, err error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
+	if err := db.compactLocked(os.Rename); err != nil {
+		return 0, 0, err
+	}
+	return db.before, db.after, nil
+}
+
+func (db *DB) compact(replace func(string, string) error) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	return db.compactLocked(replace)
+}
+
+func (db *DB) compactLocked(replace func(string, string) error) (err error) {
 	if err := db.canWriteKeys(); err != nil {
 		return err
 	}

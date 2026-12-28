@@ -71,3 +71,29 @@ func TestStatementErrorsPreserveTransaction(t *testing.T) {
 		t.Fatalf("closed session: %v", err)
 	}
 }
+
+func TestSessionView(t *testing.T) {
+	var db storage.DB
+	run(t, &db, "CREATE TABLE log (n INT NOT NULL)")
+	owner, reader := NewSession(&db), NewSession(&db)
+	defer owner.Close()
+	defer reader.Close()
+	for _, input := range []string{"BEGIN", "INSERT INTO log VALUES (1)"} {
+		if _, err := owner.Execute(parse(t, input)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for session, want := range map[*Session]int{reader: 0, owner: 1} {
+		view, err := session.View()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rows, err := view.Rows("log"); err != nil || len(rows) != want {
+			t.Fatalf("want %d visible rows; got %v, %v", want, rows, err)
+		}
+	}
+	owner.Close()
+	if _, err := owner.View(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("closed session returned %v", err)
+	}
+}

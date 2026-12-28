@@ -20,6 +20,21 @@ func NewSession(db *storage.DB) *Session { return &Session{db: db} }
 // DB provides the CLI's non-SQL commands with the same guarded database.
 func (s *Session) DB() *storage.DB { return s.db }
 
+// InTransaction reports whether a BEGIN remains open for this session.
+func (s *Session) InTransaction() bool { return s.tx != nil }
+
+// View returns one consistent snapshot of schemas and data for this client,
+// including any pending writes by the owner of this session.
+func (s *Session) View() (storage.View, error) {
+	if s.db == nil {
+		return storage.View{}, os.ErrClosed
+	}
+	if s.tx != nil {
+		return s.tx.View()
+	}
+	return s.db.View()
+}
+
 // Close discards unfinished work but leaves the shared database open.
 func (s *Session) Close() {
 	if s.tx != nil {

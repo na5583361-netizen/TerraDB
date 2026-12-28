@@ -96,15 +96,40 @@ func cloneRows(rows [][]any) [][]any {
 	return out
 }
 
+// TableCounts includes empty tables even when they have no row group.
+func (v View) TableCounts() map[string]int {
+	counts := make(map[string]int, v.catalog.Len())
+	for _, name := range v.catalog.Names() {
+		n := 0
+		if group := v.rows[name]; group != nil {
+			n = len(group.values)
+		}
+		counts[name] = n
+	}
+	return counts
+}
+
+// RowPage copies just the requested rows and counts all rows in the same view.
+func (v View) RowPage(name string, offset, limit int) ([][]any, int, error) {
+	if offset < 0 || limit < 0 {
+		return nil, 0, fmt.Errorf("%w: negative offset or limit", schema.ErrInvalid)
+	}
+	if _, err := v.DescribeTable(name); err != nil {
+		return nil, 0, err
+	}
+	group := v.rows[name]
+	if group == nil {
+		return nil, 0, nil
+	}
+	total := len(group.values)
+	offset = min(offset, total)
+	return cloneRows(group.values[offset : offset+min(limit, total-offset)]), total, nil
+}
+
 // Rows gives the caller a private, mutable snapshot in insertion order.
 func (v View) Rows(name string) ([][]any, error) {
-	if _, err := v.DescribeTable(name); err != nil {
-		return nil, err
-	}
-	if group := v.rows[name]; group != nil {
-		return cloneRows(group.values), nil
-	}
-	return nil, nil
+	rows, _, err := v.RowPage(name, 0, maxCells)
+	return rows, err
 }
 
 // LookupPrimary copies only the matching row. The position belongs to this view.
